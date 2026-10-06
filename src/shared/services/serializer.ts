@@ -40,7 +40,7 @@ const isObject = (str: any) => typeof str === 'object' && str !== null
 const isEmpty = (str: any) => typeof str === 'undefined' || str === null
 const isEmptyString = (str: any) => str === ''
 
-const csvChain = (input: any) =>
+export const serializeCSVRow = (input: any) =>
   (Array.isArray(input) ? input : [])
     .map(serializeObject)
     .map(csvEscape)
@@ -61,7 +61,9 @@ export const CSVSerializer = (cols: any) => {
     append,
     appendRows: (rows: any) => rows.forEach(append),
     output: () =>
-      csvChain(_cols) +
-      (!_data.length ? '' : csvNewline + _data.map(csvChain).join(csvNewline))
+      serializeCSVRow(_cols) +
+      (!_data.length
+        ? ''
+        : csvNewline + _data.map(serializeCSVRow).join(csvNewline))
   }
 }

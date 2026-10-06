@@ -1,0 +1,244 @@
+{
+  "baselineCommit": "c05ce06ea5d374f1d90f513945637ef80cb63444",
+  "syntheticTransport": {
+    "scope": "Synthetic Node codecs including fixture, encoded, cloned and decoded values; sampled heap, not browser/workers/RSS or actual peak; excludes ACK scheduling, server and network",
+    "runtime": "v24.21.0",
+    "results": [
+      {
+        "kind": "scalar",
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 321.8,
+        "p95Ms": 330.1,
+        "p95MaxDecodeMs": 107.8,
+        "p95SampledHeapDeltaMiB": 84.4
+      },
+      {
+        "kind": "scalar",
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 296,
+        "p95Ms": 299,
+        "p95MaxDecodeMs": 3.8,
+        "p95SampledHeapDeltaMiB": 71.8
+      },
+      {
+        "kind": "graph",
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 651.5,
+        "p95Ms": 688.4,
+        "p95MaxDecodeMs": 274,
+        "p95SampledHeapDeltaMiB": 157.7
+      },
+      {
+        "kind": "graph",
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 605.7,
+        "p95Ms": 610.8,
+        "p95MaxDecodeMs": 3.7,
+        "p95SampledHeapDeltaMiB": 87.6
+      }
+    ]
+  },
+  "syntheticScheduler": {
+    "scope": "Synthetic Node timers, 100 hints lasting nominally 2 ms; one user, pool 10; excludes server and browser",
+    "results": [
+      {
+        "name": "baseline HEAD FIFO",
+        "iterations": 30,
+        "p50QueueMs": 23.22,
+        "p95QueueMs": 24.11
+      },
+      {
+        "name": "current prioritized",
+        "iterations": 30,
+        "p50QueueMs": 0.01,
+        "p95QueueMs": 0.02
+      }
+    ]
+  },
+  "realServer": {
+    "scope": "Real Neo4j 4.4 server and Node driver; batch ACK/structuredClone simulated in one Node process, not browser-worker latency",
+    "scenarios": [
+      {
+        "scheme": "bolt",
+        "rows": 1,
+        "mode": "whole",
+        "iterations": 1,
+        "p50Ms": 16.9,
+        "p95Ms": 16.9,
+        "p95MaxDecodeMs": 0.2,
+        "p95SampledProcessHeapMiB": 13.2
+      },
+      {
+        "scheme": "bolt",
+        "rows": 1,
+        "mode": "batch256",
+        "iterations": 1,
+        "p50Ms": 6.1,
+        "p95Ms": 6.1,
+        "p95MaxDecodeMs": 0,
+        "p95SampledProcessHeapMiB": 12.9
+      },
+      {
+        "scheme": "bolt",
+        "rows": 1000,
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 29.9,
+        "p95Ms": 44.7,
+        "p95MaxDecodeMs": 13.8,
+        "p95SampledProcessHeapMiB": 37.5
+      },
+      {
+        "scheme": "bolt",
+        "rows": 1000,
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 31,
+        "p95Ms": 35.8,
+        "p95MaxDecodeMs": 2.5,
+        "p95SampledProcessHeapMiB": 43.8
+      },
+      {
+        "scheme": "bolt",
+        "rows": 10000,
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 262.6,
+        "p95Ms": 317.5,
+        "p95MaxDecodeMs": 96.2,
+        "p95SampledProcessHeapMiB": 96.4
+      },
+      {
+        "scheme": "bolt",
+        "rows": 10000,
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 259,
+        "p95Ms": 280,
+        "p95MaxDecodeMs": 4.2,
+        "p95SampledProcessHeapMiB": 87.3
+      },
+      {
+        "scheme": "bolt",
+        "rows": 100000,
+        "mode": "whole",
+        "iterations": 1,
+        "p50Ms": 2633.5,
+        "p95Ms": 2633.5,
+        "p95MaxDecodeMs": 839,
+        "p95SampledProcessHeapMiB": 485.1
+      },
+      {
+        "scheme": "bolt",
+        "rows": 100000,
+        "mode": "batch256",
+        "iterations": 1,
+        "p50Ms": 2455.3,
+        "p95Ms": 2455.3,
+        "p95MaxDecodeMs": 3.3,
+        "p95SampledProcessHeapMiB": 357.4
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 1,
+        "mode": "whole",
+        "iterations": 1,
+        "p50Ms": 4.5,
+        "p95Ms": 4.5,
+        "p95MaxDecodeMs": 0.1,
+        "p95SampledProcessHeapMiB": 14.8
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 1,
+        "mode": "batch256",
+        "iterations": 1,
+        "p50Ms": 4.2,
+        "p95Ms": 4.2,
+        "p95MaxDecodeMs": 0,
+        "p95SampledProcessHeapMiB": 14.7
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 1000,
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 28.5,
+        "p95Ms": 30.5,
+        "p95MaxDecodeMs": 9.3,
+        "p95SampledProcessHeapMiB": 38.2
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 1000,
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 30.6,
+        "p95Ms": 41.7,
+        "p95MaxDecodeMs": 2.9,
+        "p95SampledProcessHeapMiB": 44.3
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 10000,
+        "mode": "whole",
+        "iterations": 30,
+        "p50Ms": 248.4,
+        "p95Ms": 275.7,
+        "p95MaxDecodeMs": 87.4,
+        "p95SampledProcessHeapMiB": 94.6
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 10000,
+        "mode": "batch256",
+        "iterations": 30,
+        "p50Ms": 257.9,
+        "p95Ms": 285.5,
+        "p95MaxDecodeMs": 4.3,
+        "p95SampledProcessHeapMiB": 83.8
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 100000,
+        "mode": "whole",
+        "iterations": 1,
+        "p50Ms": 2671.8,
+        "p95Ms": 2671.8,
+        "p95MaxDecodeMs": 912.8,
+        "p95SampledProcessHeapMiB": 325
+      },
+      {
+        "scheme": "neo4j",
+        "rows": 100000,
+        "mode": "batch256",
+        "iterations": 1,
+        "p50Ms": 2569.6,
+        "p95Ms": 2569.6,
+        "p95MaxDecodeMs": 8.3,
+        "p95SampledProcessHeapMiB": 266.3
+      }
+    ],
+    "assertions": [
+      "bolt: row counts and final-row order/types, managed and auto-commit writes, summary/counters, syntax errors and active session cancellation",
+      "neo4j: row counts and final-row order/types, managed and auto-commit writes, summary/counters, syntax errors and active session cancellation"
+    ]
+  },
+  "browser": {
+    "build": "app-ec8951e33a21d11a27e8.js",
+    "server": "Neo4j 4.4.48 community",
+    "driver": "6.2.0",
+    "observations": [
+      "MainEditor: 1000 rows with precise Integer, Point and Date",
+      "CSV clipboard: 1001 lines including header, first and last row preserved",
+      "FrameEditor: edited text rerun returned 424242",
+      "Stop on 10000000-row read: Query terminated; next execution returned 777 and precise Integer",
+      "No captured console errors"
+    ],
+    "performanceScope": "Functional smoke test; no browser latency percentiles or aggregate browser/worker RSS measured"
+  }
+}

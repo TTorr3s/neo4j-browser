@@ -19,9 +19,15 @@
  */
 import { Action, AnyAction } from 'redux'
 
-import { ROUTED_WRITE_CONNECTION } from './boltConnection'
+import {
+  DIRECT_CONNECTION,
+  ROUTED_READ_CONNECTION,
+  ROUTED_WRITE_CONNECTION
+} from './boltConnection'
 import { recursivelyTypeGraphItems } from './boltMappings'
 
+export const RESULT_BATCH_MESSAGE = 'RESULT_BATCH_MESSAGE'
+export const RESULT_BATCH_ACK_MESSAGE = 'RESULT_BATCH_ACK_MESSAGE'
 export const RUN_CYPHER_MESSAGE = 'RUN_CYPHER_MESSAGE'
 export const CANCEL_TRANSACTION_MESSAGE = 'CANCEL_TRANSACTION_MESSAGE'
 export const CYPHER_ERROR_MESSAGE = 'CYPHER_ERROR_MESSAGE'
@@ -30,14 +36,34 @@ export const POST_CANCEL_TRANSACTION_MESSAGE = 'POST_CANCEL_TRANSACTION_MESSAGE'
 export const BOLT_CONNECTION_ERROR_MESSAGE = 'BOLT_CONNECTION_ERROR_MESSAGE'
 export const CLOSE_CONNECTION_MESSAGE = 'CLOSE_CONNECTION_MESSAGE'
 
+export interface QueryIdentity {
+  requestId: string
+  generation: number
+}
+export interface RunCypherPayload {
+  [key: string]: unknown
+  type: typeof RUN_CYPHER_MESSAGE
+  input: string
+  parameters: unknown
+  connectionType:
+    | typeof DIRECT_CONNECTION
+    | typeof ROUTED_READ_CONNECTION
+    | typeof ROUTED_WRITE_CONNECTION
+  requestId: string | null
+  cancelable: boolean
+  generation?: number
+  background?: boolean
+  connectionProperties: unknown
+}
+
 export const getWorkerPayloadForRunningCypherMessage = (
   input: string,
   parameters: unknown,
-  connectionType = ROUTED_WRITE_CONNECTION,
-  requestId = null,
+  connectionType: RunCypherPayload['connectionType'] = ROUTED_WRITE_CONNECTION,
+  requestId: string | null = null,
   cancelable = false,
   connectionProperties: unknown
-): AnyAction => {
+): RunCypherPayload => {
   return {
     type: RUN_CYPHER_MESSAGE,
     input,

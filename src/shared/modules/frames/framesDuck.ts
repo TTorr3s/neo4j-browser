@@ -77,7 +77,8 @@ function addFrame(state: FramesState, newState: Frame) {
     return state
   }
 
-  const frameObject = state.byId[newState.id] || { stack: [], isPinned: false }
+  const previous = state.byId[newState.id] || { stack: [], isPinned: false }
+  const frameObject = { ...previous, stack: [...previous.stack] }
   const pastHistory = frameObject.stack[0]?.history || []
   const createNewHistoryEntry = newState.cmd !== pastHistory[0]
 
@@ -157,7 +158,7 @@ function pinFrame(state: FramesState, id: string): FramesState {
   const byId = {
     ...state.byId
   }
-  byId[id].isPinned = true
+  byId[id] = { ...byId[id], isPinned: true }
   return {
     ...state,
     allIds,
@@ -172,7 +173,7 @@ function unpinFrame(state: FramesState, id: string): FramesState {
   const byId = {
     ...state.byId
   }
-  byId[id].isPinned = false
+  byId[id] = { ...byId[id], isPinned: false }
   return {
     ...state,
     allIds,

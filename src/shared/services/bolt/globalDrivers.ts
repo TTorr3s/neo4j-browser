@@ -32,7 +32,7 @@ import { isBrowserError, isError } from 'shared/utils/typeguards'
 interface GlobalDriversObject {
   getDirectDriver: () => Driver | null
   getRoutedDriver: () => Driver | null
-  close: () => void
+  close: () => Promise<void>
 }
 
 let _drivers: GlobalDriversObject | null = null
@@ -48,6 +48,8 @@ export const buildGlobalDriversObject = async (
   failFn: (error: Error) => void = () => {}
 ): Promise<GlobalDriversObject> => {
   const driversObj: { direct?: Driver | null; routed?: Driver | null } = {}
+  let closing: Promise<void> | undefined
+  let closed = false
   const auth = buildAuthObj(props)
   let routingSupported = !isNonRoutingScheme(props.host || '')
 
@@ -62,9 +64,12 @@ export const buildGlobalDriversObject = async (
         opts,
         () => {}
       )
+      driversObj.routed = routed
       routed && (await routed.verifyConnectivity({ database: 'system' }))
       routingSupported = true
     } catch (e) {
+      await driversObj.routed?.close()
+      driversObj.routed = undefined
       if (e && isError(e)) {
         if (isBrowserError(e) && isNonSupportedRoutingSchemeError(e)) {
           routingSupported = false
@@ -75,12 +80,14 @@ export const buildGlobalDriversObject = async (
   }
 
   const getDirectDriver = (): Driver | null => {
+    if (closed) return null
     if (driversObj.direct) return driversObj.direct
     const directUrl = toNonRoutingScheme(props.host || '') || ''
     driversObj.direct = createDriverOrFailFn(directUrl, auth, opts, failFn)
     return driversObj.direct
   }
   const getRoutedDriver = (): Driver | null => {
+    if (closed) return null
     if (!routingSupported) return getDirectDriver()
     if (driversObj.routed) return driversObj.routed
     driversObj.routed = createDriverOrFailFn(
@@ -95,8 +102,15 @@ export const buildGlobalDriversObject = async (
     getDirectDriver,
     getRoutedDriver,
     close: () => {
-      if (driversObj.direct) driversObj.direct.close()
-      if (driversObj.routed) driversObj.routed.close()
+      if (closing) return closing
+      closed = true
+      const drivers = new Set([driversObj.direct, driversObj.routed])
+      driversObj.direct = undefined
+      driversObj.routed = undefined
+      closing = Promise.all([...drivers].map(driver => driver?.close())).then(
+        () => undefined
+      )
+      return closing
     }
   }
 }

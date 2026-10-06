@@ -26,6 +26,7 @@ import {
   filter,
   map,
   mergeMap,
+  switchMap,
   takeUntil,
   tap,
   throttle,
@@ -81,6 +82,7 @@ import {
   initialClientSettings,
   shouldRetainEditorHistory
 } from './dbMetaDuck'
+import { metadataGroup, scopeMetadataStore } from './metadataRequests'
 import bolt from 'services/bolt/bolt'
 import { isBoltConnectionErrorCode } from 'services/bolt/boltConnectionErrors'
 import { isConfigValFalsy, isConfigValTruthy } from 'services/bolt/boltHelpers'
@@ -445,6 +447,15 @@ const switchToRequestedDb = (storeProxy: StoreProxy) => {
 }
 
 async function pollDbMeta(storeProxy: StoreProxy) {
+  const generation = bolt.getConnectionGeneration()
+  const database = getUseDb(storeProxy.getState())
+  storeProxy = scopeMetadataStore(storeProxy, state =>
+    JSON.stringify([
+      bolt.getConnectionGeneration(),
+      getUseDb(state),
+      getActiveConnectionData(state)
+    ])
+  )
   dbMetaLog('Starting DB meta poll...')
   const pollStartTime = performance.now()
 
@@ -456,20 +467,26 @@ async function pollDbMeta(storeProxy: StoreProxy) {
     return
   }
 
-  // Cluster setups where the default database is unavailable,
-  // get labels and types takes a long time to finish and it shouldn't
-  // be blocking the rest of the bootup process, so we don't await the promise
-  getLabelsAndTypes(storeProxy)
-
+  // SERVER_VERSION_READ is published separately; DB_META_DONE now waits
+  // for every group so a slow schema fetch cannot overlap the next poll.
   await Promise.all([
-    getFunctionsAndProcedures(storeProxy),
-    clusterRole(storeProxy),
-    databaseList(storeProxy)
+    metadataGroup(`${generation}:${database}:schema`, () =>
+      getLabelsAndTypes(storeProxy)
+    ),
+    metadataGroup(`${generation}:${database}:functions`, () =>
+      getFunctionsAndProcedures(storeProxy)
+    ),
+    metadataGroup(`${generation}:${database}:role`, () =>
+      clusterRole(storeProxy)
+    ),
+    metadataGroup(`${generation}:${database}:databases`, () =>
+      databaseList(storeProxy)
+    )
   ])
 
   const totalElapsed = Math.round(performance.now() - pollStartTime)
   dbMetaLog(
-    `✓ DB meta poll completed in ${totalElapsed}ms (note: labels/types may still be loading)`
+    `✓ DB meta poll completed in ${totalElapsed}ms (all metadata groups complete)`
   )
 }
 
@@ -500,7 +517,7 @@ export const dbMetaEpic: Epic<AnyAction, AnyAction, GlobalState, StoreProxy> = (
   )
 
   return connectionTrigger$.pipe(
-    mergeMap(() => {
+    switchMap(() => {
       const storeProxy = createStoreProxy()
       dbMetaLog('Connection established, starting meta fetch sequence...')
 
@@ -516,7 +533,10 @@ export const dbMetaEpic: Epic<AnyAction, AnyAction, GlobalState, StoreProxy> = (
             timer(1, POLL_FREQUENCY_MS),
             action$.pipe(ofType(FORCE_FETCH))
           ).pipe(
-            throttle(() => action$.pipe(ofType(DB_META_DONE))),
+            throttle(() => action$.pipe(ofType(DB_META_DONE)), {
+              leading: true,
+              trailing: true
+            }),
             mergeMap(() => from(pollDbMeta(createStoreProxy()))),
             takeUntil(disconnectActions$),
             tap(() => switchToRequestedDb(createStoreProxy())),

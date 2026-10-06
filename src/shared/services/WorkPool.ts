@@ -23,6 +23,11 @@ import { v4 as uuid } from 'uuid'
 export type WorkerMessageHandler = (message: {
   data: {
     type: string
+    attempt?: number
+    sequence?: number
+    records?: import('neo4j-driver').Record[]
+    requestId?: string
+    generation?: number
     error: Error
     result: QueryResult
   }
@@ -33,13 +38,26 @@ export enum WORKER_STATE {
   FREE = 'free'
 }
 
+export interface WorkPayload {
+  background?: boolean
+  [key: string]: unknown
+}
+export interface WorkOutcome {
+  executed: boolean
+  id: string
+  canceled?: boolean
+  error?: unknown
+}
+
 class Work {
   public executed = false
-  public onFinish?: (payload: any) => void = undefined
+  public onCancel?: () => void
+  public onError?: (error: Error) => void
+  public onFinish?: (payload: WorkOutcome) => void = undefined
 
   constructor(
     public readonly id: string,
-    public readonly payload: any,
+    public readonly payload: WorkPayload | undefined,
     public readonly onmessage?: WorkerMessageHandler
   ) {}
 }
@@ -59,13 +77,27 @@ class WorkerWrapper {
       this.worker.onmessage = this.work.onmessage
     }
 
-    this.execute(this.work.payload)
+    const work = this.work
+    this.worker.onerror = event =>
+      work.onError?.(new Error(event.message || 'Worker failed'))
+    this.worker.onmessageerror = () =>
+      work.onError?.(new Error('Worker message could not be decoded'))
     this.work.executed = true
+    this.execute(this.work.payload)
   }
 
-  execute = (payload: any) => {
+  execute = (payload: unknown) => {
     if (payload) {
-      this.worker.postMessage(payload)
+      try {
+        this.worker.postMessage(payload)
+      } catch (error) {
+        const work = this.work
+        queueMicrotask(() =>
+          work?.onError?.(
+            error instanceof Error ? error : new Error(String(error))
+          )
+        )
+      }
     }
   }
 
@@ -76,6 +108,7 @@ class WorkerWrapper {
 }
 
 class WorkPool {
+  private userDispatches = 0
   private readonly queue: Array<Work> = []
   private readonly register: Array<WorkerWrapper> = []
 
@@ -84,7 +117,7 @@ class WorkPool {
     private readonly maxPoolSize = 15
   ) {}
 
-  getPoolSize(state?: any) {
+  getPoolSize(state?: WORKER_STATE) {
     if (!state) {
       return this.register.length
     }
@@ -115,7 +148,7 @@ class WorkPool {
     onmessage
   }: {
     id: string
-    payload?: any
+    payload?: WorkPayload
     onmessage?: WorkerMessageHandler
   }) {
     const work = new Work(id || uuid(), payload, onmessage)
@@ -124,11 +157,14 @@ class WorkPool {
     return work
   }
 
-  messageAllWorkers(msg: any) {
-    this.register.forEach(worker => worker.worker.postMessage(msg))
+  messageAllWorkers(msg: unknown) {
+    this.register.forEach(worker => worker.execute(msg))
   }
 
-  finishWork(workId: string) {
+  finishWork(
+    workId: string,
+    outcome: { canceled?: boolean; error?: unknown } = {}
+  ) {
     const worker = this.getWorkerById(workId)
     const work = this.getWorkById(workId)
 
@@ -144,9 +180,38 @@ class WorkPool {
       this.unregisterWorker(workId)
     }
 
-    if (work.onFinish) {
-      work.onFinish({ executed: work?.executed, id: workId })
-    }
+    const onFinish = work.onFinish
+    work.onFinish = undefined
+    onFinish?.({ executed: work.executed, id: workId, ...outcome })
+  }
+
+  cancelAllQueued() {
+    for (const work of [...this.queue]) this.cancelQueued(work.id)
+  }
+
+  cancelQueued(workId: string): boolean {
+    const work = this.queue.find(work => work.id === workId)
+    if (!work) return false
+    this.removeFromQueue(workId)
+    work.onCancel?.()
+    const onFinish = work.onFinish
+    work.onFinish = undefined
+    onFinish?.({ executed: false, id: workId, canceled: true })
+    return true
+  }
+
+  retireWorker(workId: string, error?: unknown) {
+    const worker = this.getWorkerById(workId)
+    if (!worker) return
+    worker.worker.onmessage = null
+    worker.worker.onerror = null
+    worker.worker.onmessageerror = null
+    worker.worker.terminate?.()
+    this.register.splice(this.register.indexOf(worker), 1)
+    const onFinish = worker.work?.onFinish
+    worker.work = undefined
+    onFinish?.({ executed: true, id: workId, error })
+    this.next()
   }
 
   private getFreeWorker() {
@@ -171,15 +236,42 @@ class WorkPool {
     if (!this.getQueueSize()) {
       return
     }
-    const worker = this.getFreeWorker()
+    const backgroundRunning = this.register.filter(
+      worker => worker.work?.payload?.background
+    ).length
+    const userIndex = this.queue.findIndex(work => !work.payload?.background)
+    const hintIndex =
+      backgroundRunning < 2
+        ? this.queue.findIndex(work => work.payload?.background)
+        : -1
+    const index =
+      hintIndex >= 0 && this.userDispatches >= 8
+        ? hintIndex
+        : userIndex >= 0
+          ? userIndex
+          : hintIndex
+    if (index < 0) return
+    let worker: WorkerWrapper | null
+    try {
+      worker = this.getFreeWorker()
+    } catch (error) {
+      const [failed] = this.queue.splice(index, 1)
+      queueMicrotask(() =>
+        failed.onError?.(
+          error instanceof Error ? error : new Error(String(error))
+        )
+      )
+      return
+    }
     if (!worker) {
       return
     }
-    const work = this.queue.shift()
+    const [work] = this.queue.splice(index, 1)
     if (!work) {
       return
     }
 
+    this.userDispatches = work.payload?.background ? 0 : this.userDispatches + 1
     worker.assignWork(work)
     worker.executeInitial()
   }
@@ -201,6 +293,10 @@ class WorkPool {
     if (!worker) {
       return
     }
+    worker.work = undefined
+    worker.worker.onmessage = null
+    worker.worker.onerror = null
+    worker.worker.onmessageerror = null
     worker.state = WORKER_STATE.FREE
     this.next()
   }

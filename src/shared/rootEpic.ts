@@ -76,7 +76,10 @@ import { historyEpics } from './modules/history/historyEpics'
 import { clearLocalstorageEpic } from './modules/localstorage/localstorageDuck'
 import { notesEpics } from './modules/notes/notesEpics'
 import { queryStatsEpics } from './modules/queryStats/queryStatsEpics'
-import { cancelRequestEpic } from './modules/requests/requestsDuck'
+import {
+  cancelRequestEpic,
+  collectRequestsEpic
+} from './modules/requests/requestsDuck'
 import {
   trackCommandUsageEpic,
   trackErrorFramesEpic,
@@ -110,6 +113,7 @@ export default combineEpics(
   serverConfigEpic,
   clearMetaOnDisconnectEpic,
   cancelRequestEpic,
+  collectRequestsEpic,
   discoveryOnStartupEpic,
   injectDiscoveryEpic,
   populateEditorFromUrlEpic,

@@ -27,8 +27,15 @@ import bolt from 'services/bolt/bolt'
 import { BrowserError } from 'services/exceptions'
 import { GlobalState } from 'shared/globalState'
 import { APP_START, AppStartAction } from 'shared/modules/app/appDuck'
+import {
+  ADD,
+  CLEAR_ALL,
+  ENSURE_MAX_FRAMES,
+  REMOVE
+} from 'shared/modules/frames/framesDuck'
 
 export const NAME = 'requests'
+export const REQUESTS_RELEASED = 'requests/RELEASED'
 export const REQUEST_SENT = 'requests/SENT'
 export const CANCEL_REQUEST = 'requests/CANCEL'
 export const REQUEST_CANCELED = 'requests/CANCELED'
@@ -86,9 +93,22 @@ export default function reducer(
           type: 'cypher'
         }
       }
+    case REQUESTS_RELEASED: {
+      const next = { ...state }
+      action.ids.forEach(id => {
+        delete next[id]
+      })
+      return next
+    }
     case CANCEL_REQUEST:
     case REQUEST_CANCELED:
     case REQUEST_UPDATED:
+      // First terminal event wins. Stop is an intent until the worker finishes.
+      if (
+        !state[action.id] ||
+        !['pending', 'waiting', 'canceling'].includes(state[action.id].status)
+      )
+        return state
       const newRequest: BrowserRequest = {
         ...state[action.id],
         result: action.result,
@@ -105,6 +125,7 @@ export default function reducer(
 }
 
 type RequestsActionsUnion =
+  | { type: typeof REQUESTS_RELEASED; ids: string[] }
   | SendAction
   | UpdateAction
   | CancelAction
@@ -177,16 +198,81 @@ export const cancelRequestEpic: Epic<
     mergeMap((action: AnyAction) => {
       const cancelAction = action as CancelAction
       return from(
-        new Promise<CanceledAction>(resolve => {
+        new Promise<AnyAction>(resolve => {
           try {
-            bolt.cancelTransaction(cancelAction.id, () => {
-              resolve(canceled(cancelAction.id))
-            })
+            bolt.cancelTransaction(
+              cancelAction.id,
+              (outcome: { canceled?: boolean; error?: unknown } = {}) => {
+                resolve(
+                  outcome.error
+                    ? update(
+                        cancelAction.id,
+                        outcome.error as BrowserError,
+                        REQUEST_STATUS_ERROR
+                      )
+                    : outcome.canceled
+                      ? canceled(cancelAction.id)
+                      : { type: 'requests/CANCEL_NOT_CONFIRMED' }
+                )
+              }
+            )
           } catch (error) {
             console.error('[Requests] cancelRequestEpic error:', error)
-            resolve(canceled(cancelAction.id))
+            resolve(
+              update(
+                cancelAction.id,
+                error as BrowserError,
+                REQUEST_STATUS_ERROR
+              )
+            )
           }
         })
       )
     })
   )
+
+// Active jobs remain tracked; terminal orphan results can be reclaimed without
+// canceling a transaction. Export callbacks retain their own records reference.
+export const collectRequestsEpic: Epic<AnyAction, AnyAction, GlobalState> = (
+  action$,
+  state$
+) =>
+  action$.pipe(
+    ofType(
+      ADD,
+      REMOVE,
+      CLEAR_ALL,
+      ENSURE_MAX_FRAMES,
+      REQUEST_UPDATED,
+      REQUEST_CANCELED
+    ),
+    mergeMap(() => {
+      const state = state$.value
+      const referenced = getReferencedRequests(state)
+      const ids = Object.keys(state.requests).filter(
+        id =>
+          !referenced.has(id) &&
+          !['pending', 'waiting', 'canceling'].includes(
+            state.requests[id].status
+          )
+      )
+      return ids.length ? [{ type: REQUESTS_RELEASED, ids }] : []
+    })
+  )
+
+export function getReferencedRequests(
+  state: Pick<GlobalState, 'frames'>
+): Set<string> {
+  const referenced = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (id: string) => {
+    if (visited.has(id)) return
+    visited.add(id)
+    state.frames?.byId[id]?.stack.forEach(frame => {
+      if (frame.requestId) referenced.add(frame.requestId)
+      frame.statements?.forEach(visit)
+    })
+  }
+  state.frames?.allIds.forEach(visit)
+  return referenced
+}

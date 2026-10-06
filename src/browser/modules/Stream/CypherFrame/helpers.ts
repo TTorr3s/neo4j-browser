@@ -136,17 +136,16 @@ export const resultHasNodes = (request: any, types = neo4j.types) => {
   if (!result || !result.records) return false
   const { records = undefined } = result
   if (!records || !records.length) return false
-  const keys = records[0].keys
-  for (let i = 0; i < records.length; i++) {
-    const graphItems = keys.map((key: any) => records[i].get(key))
-    const items = recursivelyExtractGraphItems(types, graphItems)
-    const flat: any[] = flattenArrayDeep(items)
-    const nodes = flat.filter(
-      item =>
-        item instanceof (types.Node as any) ||
-        item instanceof (types.Path as any)
-    )
-    if (nodes.length) return true
+  const containsNode = (value: unknown): boolean => {
+    if (value instanceof types.Node || value instanceof types.Path) return true
+    if (Array.isArray(value)) return value.some(containsNode)
+    if (value && typeof value === 'object')
+      return Object.values(value).some(containsNode)
+    return false
+  }
+  for (const record of records) {
+    if (record.keys.some((key: string) => containsNode(record.get(key))))
+      return true
   }
   return false
 }

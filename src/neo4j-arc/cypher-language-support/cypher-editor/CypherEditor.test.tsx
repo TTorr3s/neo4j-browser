@@ -230,3 +230,78 @@ describe('CypherEditor auto height', () => {
     expect(editor.layout).not.toHaveBeenCalled()
   })
 })
+
+it('Monaco shortcuts execute the current callback and current text after rerender', () => {
+  const first = jest.fn()
+  const second = jest.fn()
+  const props = {
+    id: 'live-callback',
+    enableMultiStatementMode: true,
+    fontLigatures: true,
+    history: []
+  }
+  const view = render(<CypherEditor {...props} onExecute={first} />)
+  const editor = (monaco.editor.create as jest.Mock).mock.results.at(-1).value
+  editor.getValue.mockReturnValue('RETURN 2')
+  const execute = editor.addAction.mock.calls.find(
+    ([action]: any[]) => action.id === 'live-callback-ctrl-enter'
+  )[0].run
+  const created = (monaco.editor.create as jest.Mock).mock.calls.length
+  view.rerender(<CypherEditor {...props} onExecute={second} />)
+  execute()
+  expect(second).toHaveBeenCalledWith('RETURN 2')
+  expect(first).not.toHaveBeenCalled()
+  expect(monaco.editor.create).toHaveBeenCalledTimes(created)
+})
+
+it('drops diagnostic notifications immediately after text changes', async () => {
+  jest.useFakeTimers()
+  let finish!: (value: unknown) => void
+  let version = 1
+  const sender = jest.fn(
+    (_query: string, _signal?: AbortSignal) =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+  )
+  render(
+    <CypherEditor
+      id="diagnostic-revision"
+      enableMultiStatementMode={true}
+      fontLigatures={false}
+      history={[]}
+      sendCypherQuery={sender as any}
+    />
+  )
+  const editor = (monaco.editor.create as jest.Mock).mock.results.at(-1).value
+  const model = {
+    getVersionId: () => version,
+    getLinesContent: () => ['RETURN 1'],
+    getLineCount: () => 1
+  }
+  editor.getModel.mockReturnValue(model)
+  const changed = editor.onDidChangeModelContent.mock.calls[0][0]
+  changed()
+  jest.advanceTimersByTime(300)
+  expect(sender).toHaveBeenCalledTimes(1)
+  version++
+  changed()
+  const markerCalls = (monaco.editor.setModelMarkers as jest.Mock).mock.calls
+    .length
+  finish({
+    summary: {
+      notifications: [
+        {
+          title: 'obsolete',
+          description: 'old context',
+          position: { line: 1, column: 1 }
+        }
+      ]
+    }
+  })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(monaco.editor.setModelMarkers).toHaveBeenCalledTimes(markerCalls)
+  expect(sender.mock.calls[0][1].aborted).toBe(true)
+  jest.useRealTimers()
+})

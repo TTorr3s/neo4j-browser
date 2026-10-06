@@ -45,16 +45,14 @@ import RelatableView, {
 } from './RelatableView/relatable-view'
 import { VisualizationConnectedBus } from './VisualizationView/VisualizationView'
 import { WarningsStatusbar, WarningsView } from './WarningsView'
+import { encodeResult, resultExportParts } from './exportCodecs'
 import {
   initialView,
-  recordToJSONMapper,
-  recordToStringArray,
   resultHasNodes,
   resultHasPlan,
   resultHasRows,
   resultHasWarnings,
-  resultIsError,
-  stringifyResultArray
+  resultIsError
 } from './helpers'
 import Centered from 'browser-components/Centered'
 import Display from 'browser-components/Display'
@@ -71,13 +69,11 @@ import {
 } from 'browser-components/icons/LegacyIcons'
 import { StyledFrameBody } from 'browser/modules/Frame/styled'
 import bolt from 'services/bolt/bolt'
-import { csvFormat, stringModifier } from 'services/bolt/cypherTypesFormatting'
 import { planToJsonString } from 'services/bolt/planSerializer'
 import { saveAs } from 'services/exporting/fileSaver'
+import { saveChunks } from 'services/exporting/fileSaver/saveChunks'
 import { downloadPNGFromSVG, downloadSVG } from 'services/exporting/imageUtils'
 import { ExportType, GraphElement } from 'services/exporting/svgUtils'
-import { CSVSerializer } from 'services/serializer'
-import { stringifyMod } from 'services/utils'
 import { GlobalState } from 'shared/globalState'
 import * as ViewTypes from 'shared/modules/frames/frameViewTypes'
 import {
@@ -200,29 +196,21 @@ function CypherFrameComponent(props: CypherFrameProps): JSX.Element {
 
   // Export callbacks
   const exportCSV = useCallback(async (): Promise<void> => {
-    const firstRecord = records[0]
-    const keys = firstRecord?.length > 0 ? firstRecord.keys : []
-
-    const exportData = stringifyResultArray(
-      csvFormat,
-      [keys].concat(records.map(record => recordToStringArray(record, true)))
+    const saved = await saveChunks(
+      encodeResult(records, 'csv'),
+      'export.csv',
+      'text/csv;charset=utf-8'
     )
-    const data = exportData.slice()
-    const csv = CSVSerializer(data.shift())
-    csv.appendRows(data)
-    const blob = new Blob([csv.output()], {
-      type: 'text/csv;charset=utf-8'
-    })
-    await saveAs(blob, 'export.csv')
+    if (saved.status === 'error') throw saved.error
   }, [records])
 
   const exportJSON = useCallback(async (): Promise<void> => {
-    const exportData = records.map(recordToJSONMapper)
-    const data = stringifyMod(exportData, stringModifier, true)
-    const blob = new Blob([data], {
-      type: 'application/json;charset=utf-8'
-    })
-    await saveAs(blob, 'records.json')
+    const saved = await saveChunks(
+      encodeResult(records, 'json'),
+      'records.json',
+      'application/json;charset=utf-8'
+    )
+    if (saved.status === 'error') throw saved.error
   }, [records])
 
   const exportStringPlan = useCallback(async (): Promise<void> => {
@@ -235,7 +223,8 @@ function CypherFrameComponent(props: CypherFrameProps): JSX.Element {
       const blob = new Blob([data], {
         type: 'text/plain;charset=utf-8'
       })
-      await saveAs(blob, 'plan.txt')
+      const saved = await saveAs(blob, 'plan.txt')
+      if (saved.status === 'error') throw saved.error
     }
   }, [request?.result])
 
@@ -262,7 +251,8 @@ function CypherFrameComponent(props: CypherFrameProps): JSX.Element {
     const blob = new Blob([jsonString], {
       type: 'application/json;charset=utf-8'
     })
-    await saveAs(blob, 'query-plan.json')
+    const saved = await saveAs(blob, 'query-plan.json')
+    if (saved.status === 'error') throw saved.error
   }, [request?.result])
 
   const copyPlanJSON = useCallback(async (): Promise<void> => {
@@ -280,16 +270,7 @@ function CypherFrameComponent(props: CypherFrameProps): JSX.Element {
       )
       return
     }
-    const firstRecord = records[0]
-    const keys = firstRecord?.length > 0 ? firstRecord.keys : []
-    const exportData = stringifyResultArray(
-      csvFormat,
-      [keys].concat(records.map(record => recordToStringArray(record, true)))
-    )
-    const data = exportData.slice()
-    const csv = CSVSerializer(data.shift())
-    csv.appendRows(data)
-    await copyToClipboard(csv.output())
+    await copyToClipboard((await resultExportParts(records, 'csv')).join(''))
   }, [records])
 
   const copyJSON = useCallback(async (): Promise<void> => {
@@ -299,9 +280,7 @@ function CypherFrameComponent(props: CypherFrameProps): JSX.Element {
       )
       return
     }
-    const exportData = records.map(recordToJSONMapper)
-    const data = stringifyMod(exportData, stringModifier, true)
-    await copyToClipboard(data)
+    await copyToClipboard((await resultExportParts(records, 'json')).join(''))
   }, [records])
 
   // Effect for initial view on mount

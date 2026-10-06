@@ -30,7 +30,7 @@ import { DownloadIcon } from 'browser-components/icons/LegacyIcons'
 
 export type ExportItem = {
   name: string
-  download: () => void
+  download: () => void | Promise<void>
 }
 
 export type CopyItem = {
@@ -47,8 +47,18 @@ function ExportButton({
   exportItems = [],
   copyItems = []
 }: ExportButtonProps): JSX.Element {
+  const [error, setError] = useState<string | null>(null)
   const [copiedItem, setCopiedItem] = useState<string | null>(null)
   const canExport: boolean = exportItems.length > 0 || copyItems.length > 0
+
+  const handleDownload = async (download: ExportItem['download']) => {
+    setError(null)
+    try {
+      await download()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   const handleCopy = async (item: CopyItem) => {
     try {
@@ -62,6 +72,7 @@ function ExportButton({
 
   return (
     <>
+      {error && <span role="alert">{error}</span>}
       {canExport && (
         <DropdownButton title="Exports" data-testid="frame-export-dropdown">
           <DownloadIcon />
@@ -70,7 +81,7 @@ function ExportButton({
               {exportItems.map(({ name, download }) => (
                 <DropdownItem
                   data-testid={`export${name}Button`}
-                  onClick={download}
+                  onClick={() => handleDownload(download)}
                   key={`export-${name}`}
                 >
                   Export {name}

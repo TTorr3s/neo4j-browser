@@ -134,7 +134,10 @@ export const cypherRequestEpic: Epic<
         bolt
           .directTransaction(action.query, action.params || undefined, {
             ...getUserTxMetadata(action.queryType),
-            useDb: action.useDb
+            useDb: action.useDb,
+            requestId: action.requestId,
+            cancelable: !!action.background,
+            background: action.background
           })
           .then((r: any) => ({
             type: action.$$responseChannel,

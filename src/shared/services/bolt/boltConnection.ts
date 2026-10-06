@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import neo4j, { Driver } from 'neo4j-driver'
+import { Driver } from 'neo4j-driver'
 
 import { createDriverOrFailFn } from './driverFactory'
 import {
@@ -27,8 +27,8 @@ import {
   setGlobalDrivers,
   unsetGlobalDrivers
 } from './globalDrivers'
-import { Connection } from 'shared/modules/connections/connectionsDuck'
 import { BoltConnectionError } from 'services/exceptions'
+import { Connection } from 'shared/modules/connections/connectionsDuck'
 
 export const DIRECT_CONNECTION = 'DIRECT_CONNECTION'
 export const ROUTED_WRITE_CONNECTION = 'ROUTED_WRITE_CONNECTION'
@@ -100,7 +100,9 @@ export function directConnect(
       reject(e)
     })
     if (shouldValidateConnection) {
-      validateConnection(driver, resolve, reject)
+      validateConnection(driver, resolve, error => {
+        Promise.resolve(driver?.close()).then(() => reject(error), reject)
+      })
     } else {
       resolve(driver!)
     }
@@ -108,44 +110,68 @@ export function directConnect(
   return p
 }
 
+let opening: Promise<unknown> | undefined
+let openingKey: string | undefined
+let contextKey: string | undefined
+let connectionEpoch = 0
+const keyFor = (props: Connection, opts: object) =>
+  JSON.stringify([
+    props.host,
+    props.username,
+    props.password,
+    props.authenticationMethod,
+    opts
+  ])
+
 export function openConnection(
   props: Connection,
   opts = {},
   onLostConnection: (error: Error) => void = (): void => undefined
 ): Promise<unknown> {
-  const p = new Promise(async (resolve, reject) => {
-    const onConnectFail = (e: Error): void => {
-      onLostConnection(e)
-      unsetGlobalDrivers()
-      reject(e)
+  const key = keyFor(props, opts)
+  if (opening && openingKey === key) return opening
+  const epoch = ++connectionEpoch
+  openingKey = key
+  const previous = getGlobalDrivers()
+  unsetGlobalDrivers()
+  const operation = (async () => {
+    await previous?.close()
+    const drivers = await buildGlobalDriversObject(props, opts)
+    try {
+      const driver = await new Promise<Driver>((resolve, reject) =>
+        validateConnection(drivers.getRoutedDriver(), resolve, reject)
+      )
+      if (epoch !== connectionEpoch)
+        throw new Error('Connection context replaced')
+      setGlobalDrivers(drivers)
+      contextKey = key
+      return driver
+    } catch (error) {
+      await drivers.close()
+      if (epoch === connectionEpoch) onLostConnection(error as Error)
+      throw error
     }
-    const driversObj = await buildGlobalDriversObject(
-      props,
-      opts,
-      onConnectFail
-    )
-    const driver = driversObj.getRoutedDriver()
-    const myResolve = (driver: Driver): void => {
-      setGlobalDrivers(driversObj)
-      resolve(driver)
-    }
-    const myReject = (err: Error): void => {
-      onLostConnection(err)
-      unsetGlobalDrivers()
-      driversObj.close()
-      reject(err)
-    }
-    validateConnection(driver, myResolve, myReject)
-  })
-  return p
+  })()
+  opening = operation
+  operation
+    .finally(() => {
+      if (opening === operation) {
+        opening = undefined
+        openingKey = undefined
+      }
+    })
+    .catch(() => undefined)
+  return operation
 }
 
-export const closeGlobalConnection = (): void => {
-  const globalDrivers = getGlobalDrivers()
-  if (globalDrivers) {
-    globalDrivers.close()
-    unsetGlobalDrivers()
-  }
+export const closeGlobalConnection = (): Promise<void> => {
+  connectionEpoch++
+  contextKey = undefined
+  opening = undefined
+  openingKey = undefined
+  const drivers = getGlobalDrivers()
+  unsetGlobalDrivers()
+  return drivers?.close() ?? Promise.resolve()
 }
 
 export const ensureConnection = (
@@ -153,15 +179,7 @@ export const ensureConnection = (
   opts: Record<string, unknown>,
   onLostConnection: () => void
 ): Promise<unknown> => {
-  const session = getGlobalDrivers()
-    ?.getDirectDriver()
-    ?.session({ defaultAccessMode: neo4j.session.READ })
-  if (session) {
-    return new Promise<void>(resolve => {
-      session.close()
-      resolve()
-    })
-  } else {
-    return openConnection(props, opts, onLostConnection)
-  }
+  if (getGlobalDrivers() && contextKey === keyFor(props, opts))
+    return Promise.resolve()
+  return openConnection(props, opts, onLostConnection)
 }

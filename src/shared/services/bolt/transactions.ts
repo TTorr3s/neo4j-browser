@@ -17,15 +17,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import neo4j, { Session } from 'neo4j-driver'
+import neo4j, { Result, Session } from 'neo4j-driver'
 import { v4 } from 'uuid'
 
 import { BoltConnectionError } from '../exceptions'
 import { buildTxFunctionByMode } from './boltHelpers'
 import { getGlobalDrivers } from './globalDrivers'
+import { BatchConsumer, consumeResult } from './resultBatches'
 import { defaultTxMetadata } from './txMetadata'
 
-const runningQueryRegister: Record<string, (cb?: () => void) => void> = {}
+const runningQueryRegister: Record<string, () => Promise<void>> = {}
 
 function _trackedTransaction(
   input: string,
@@ -33,17 +34,27 @@ function _trackedTransaction(
   session?: Session,
   requestId = null,
   txMetadata = defaultTxMetadata.txMetadata,
-  autoCommit = false
+  autoCommit = false,
+  acceptBatch?: BatchConsumer
 ): [string, Promise<unknown>] {
   const id = requestId || v4()
   if (!session) {
     return [id, Promise.reject(BoltConnectionError())]
   }
-  const closeFn = (cb = (): void => undefined): void => {
-    ;(session.close as any)(cb)
-    if (runningQueryRegister[id]) delete runningQueryRegister[id]
+  const consumption = new AbortController()
+  let closing: Promise<void> | undefined
+  const closeFn = (): Promise<void> => {
+    if (!closing) {
+      closing = session.close().finally(() => {
+        delete runningQueryRegister[id]
+      })
+    }
+    return closing
   }
-  runningQueryRegister[id] = closeFn
+  runningQueryRegister[id] = () => {
+    consumption.abort()
+    return closeFn()
+  }
 
   const metadata = txMetadata ? { metadata: txMetadata } : undefined
 
@@ -51,6 +62,7 @@ function _trackedTransaction(
   // so we can use same promise chain further down
   // for both types of tx functions
   let runFn
+  let attempt = 0
 
   // Transaction functions are the norm
   if (!autoCommit) {
@@ -61,23 +73,29 @@ function _trackedTransaction(
       parameters: unknown,
       metadata: unknown
     ): Promise<unknown> =>
-      txFn!(
-        (tx: { run: (input: string, parameters: unknown) => unknown }) =>
-          tx.run(input, parameters),
-        metadata as any
-      )
+      txFn!((tx: { run: (input: string, parameters: unknown) => Result }) => {
+        const result = tx.run(input, parameters)
+        return acceptBatch
+          ? consumeResult(result, ++attempt, acceptBatch, consumption.signal)
+          : result
+      }, metadata as any)
   } else {
     // Auto-Commit transaction, only used for PERIODIC COMMIT etc.
-    runFn = session.run.bind(session)
+    runFn = (query: string, params: any, config: any) => {
+      const result = session.run(query, params, config)
+      return acceptBatch
+        ? consumeResult(result, ++attempt, acceptBatch, consumption.signal)
+        : result
+    }
   }
 
   const queryPromise = runFn(input, parameters, metadata)
-    .then((result: unknown) => {
-      closeFn()
+    .then(async (result: unknown) => {
+      await closeFn()
       return result
     })
-    .catch((e: Error) => {
-      closeFn()
+    .catch(async (e: Error) => {
+      await closeFn()
       throw e
     })
   return [id, queryPromise]
@@ -95,20 +113,27 @@ function _transaction(
   const txFn = buildTxFunctionByMode(session)
 
   return txFn!((tx: any) => tx.run(input, parameters), metadata)
-    .then((r: any) => {
-      session.close()
+    .then(async (r: any) => {
+      await session.close()
       return r
     })
-    .catch((e: any) => {
-      session.close()
+    .catch(async (e: any) => {
+      await session.close()
       throw e
     })
 }
 
-export function cancelTransaction(id: string, cb: any): void {
-  if (runningQueryRegister[id]) {
-    runningQueryRegister[id](cb)
-  }
+export function cancelTransaction(
+  id: string,
+  cb?: (error?: Error) => void
+): Promise<void> {
+  const closing = runningQueryRegister[id]?.() ?? Promise.resolve()
+  if (cb)
+    closing.then(
+      () => cb(),
+      error => cb(error)
+    )
+  return closing
 }
 
 export function directTransaction(
@@ -120,13 +145,22 @@ export function directTransaction(
     requestId = null,
     cancelable = false,
     txMetadata = undefined,
-    useDb = undefined
+    useDb = undefined,
+    acceptBatch = undefined
   } = opts
   const session = getGlobalDrivers()
     ?.getDirectDriver()
     ?.session({ defaultAccessMode: neo4j.session.WRITE, database: useDb })
   if (!cancelable) return _transaction(input, parameters, session, txMetadata)
-  return _trackedTransaction(input, parameters, session, requestId, txMetadata)
+  return _trackedTransaction(
+    input,
+    parameters,
+    session,
+    requestId,
+    txMetadata,
+    false,
+    acceptBatch
+  )
 }
 
 export function routedReadTransaction(
@@ -138,13 +172,22 @@ export function routedReadTransaction(
     requestId = null,
     cancelable = false,
     txMetadata = undefined,
-    useDb = undefined
+    useDb = undefined,
+    acceptBatch = undefined
   } = opts
   const session = getGlobalDrivers()
     ?.getRoutedDriver()
     ?.session({ defaultAccessMode: neo4j.session.READ, database: useDb })
   if (!cancelable) return _transaction(input, parameters, session, txMetadata)
-  return _trackedTransaction(input, parameters, session, requestId, txMetadata)
+  return _trackedTransaction(
+    input,
+    parameters,
+    session,
+    requestId,
+    txMetadata,
+    false,
+    acceptBatch
+  )
 }
 
 export function routedWriteTransaction(
@@ -157,7 +200,8 @@ export function routedWriteTransaction(
     cancelable = false,
     txMetadata = undefined,
     useDb = undefined,
-    autoCommit = false
+    autoCommit = false,
+    acceptBatch = undefined
   } = opts
   const session = getGlobalDrivers()
     ?.getRoutedDriver()
@@ -169,6 +213,7 @@ export function routedWriteTransaction(
     session,
     requestId,
     txMetadata,
-    autoCommit
+    autoCommit,
+    acceptBatch
   )
 }

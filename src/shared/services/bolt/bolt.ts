@@ -20,26 +20,29 @@
 import neo4j, { QueryResult } from 'neo4j-driver'
 import { v4 } from 'uuid'
 
-import WorkPool from '../WorkPool'
+import WorkPool, { WorkOutcome } from '../WorkPool'
 import * as boltConnection from './boltConnection'
+import { isBoltConnectionErrorCode } from './boltConnectionErrors'
 import * as mappings from './boltMappings'
 import {
+  RunCypherPayload,
   cancelTransactionMessage,
   closeConnectionMessage,
   getWorkerPayloadForRunningCypherMessage
 } from './boltWorkerMessages'
+import { getGlobalDrivers } from './globalDrivers'
 import { addTypesAsField, setupBoltWorker } from './setup-bolt-worker'
 import { cancelTransaction as globalCancelTransaction } from './transactions'
+import { backgroundTxMetadata } from './txMetadata'
 import { NATIVE } from 'services/bolt/boltHelpers'
+import { BoltConnectionError } from 'services/exceptions'
 import {
   Connection,
   onLostConnection
 } from 'shared/modules/connections/connectionsDuck'
-import { backgroundTxMetadata } from './txMetadata'
-import { getGlobalDrivers } from './globalDrivers'
-import { BoltConnectionError } from 'services/exceptions'
-import { isBoltConnectionErrorCode } from './boltConnectionErrors'
 
+let openingConnection: { key: string; promise: Promise<void> } | undefined
+let generation = 0
 let connectionProperties: {} | null = null
 let _useDb: string | null = null
 // Use a mock worker in test environment to avoid import.meta.url issues
@@ -58,138 +61,143 @@ function openConnection(
   opts = {},
   onLostConnection?: (error: Error) => void
 ): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    boltConnection
-      .openConnection(props, opts, onLostConnection)
-      .then(() => {
-        connectionProperties = {
-          authenticationMethod: props.authenticationMethod || NATIVE,
-          username: props.username,
-          password: props.password,
-          host: props.host,
-          opts
-        }
-        resolve()
-      })
-      .catch(e => {
-        connectionProperties = null
-        reject(e)
-      })
-  })
+  const key = JSON.stringify([props, opts])
+  if (openingConnection?.key === key) return openingConnection.promise
+  const epoch = ++generation
+  boltWorkPool.cancelAllQueued()
+  const promise = boltConnection
+    .openConnection(props, opts, onLostConnection)
+    .then(() => {
+      if (epoch !== generation) throw new Error('Connection context replaced')
+      connectionProperties = {
+        authenticationMethod: props.authenticationMethod || NATIVE,
+        username: props.username,
+        password: props.password,
+        host: props.host,
+        opts
+      }
+    })
+    .catch(error => {
+      if (epoch === generation) connectionProperties = null
+      throw error
+    })
+  openingConnection = { key, promise }
+  promise
+    .finally(() => {
+      if (openingConnection?.promise === promise) openingConnection = undefined
+    })
+    .catch(() => undefined)
+  return promise
 }
 
-function cancelTransaction(id: string, cb: any): void {
+function cancelTransaction(
+  id: string,
+  cb: (outcome: Partial<WorkOutcome>) => void
+): void {
+  const work = boltWorkPool.getWorkById(id)
+  if (work && !work.executed) {
+    const previous = work.onFinish
+    work.onFinish = outcome => {
+      previous?.(outcome)
+      cb(outcome)
+    }
+    boltWorkPool.cancelQueued(id)
+    return
+  }
   const worker = boltWorkPool.getWorkerById(id)
   if (worker) {
-    worker.work!.onFinish = cb
-    worker.execute(cancelTransactionMessage(id))
+    const previous = worker.work!.onFinish
+    worker.work!.onFinish = outcome => {
+      previous?.(outcome)
+      cb(outcome)
+    }
+    worker.execute({ ...cancelTransactionMessage(id), generation })
   } else {
-    globalCancelTransaction(id, cb)
+    globalCancelTransaction(id, error => cb({ canceled: !error, error }))
   }
 }
 
-function routedWriteTransaction(
-  input: any,
-  parameters: any,
-  requestMetaData: any = {}
+interface QueryExecutionOptions {
+  requestId?: string | null
+  cancelable?: boolean
+  onLostConnection?: (error: Error) => void
+  txMetadata?: unknown
+  autoCommit?: boolean
+  useDb?: string | null
+  background?: boolean
+}
+
+function scheduleQuery(
+  input: string,
+  parameters: unknown,
+  connectionType: RunCypherPayload['connectionType'],
+  options: QueryExecutionOptions
 ): [string, Promise<QueryResult>] {
-  const {
-    requestId = null,
-    cancelable = false,
-    onLostConnection = () => {},
-    txMetadata = undefined,
-    autoCommit = false,
-    useDb = null
-  } = requestMetaData
-  const id = requestId || v4()
+  const id = options.requestId || v4()
   const payload = getWorkerPayloadForRunningCypherMessage(
     input,
     mappings.recursivelyTypeGraphItems(parameters),
+    connectionType,
+    id,
+    options.cancelable ?? false,
+    {
+      ...connectionProperties,
+      txMetadata: options.txMetadata,
+      useDb: options.useDb || _useDb,
+      autoCommit:
+        connectionType === boltConnection.ROUTED_WRITE_CONNECTION &&
+        !!options.autoCommit
+    }
+  )
+  payload.generation = generation
+  payload.background = !!options.background
+  return [
+    id,
+    setupBoltWorker(
+      boltWorkPool,
+      id,
+      payload,
+      options.onLostConnection,
+      () => payload.generation === generation
+    )
+  ]
+}
+
+function routedWriteTransaction(
+  input: string,
+  parameters: unknown,
+  options: QueryExecutionOptions = {}
+): [string, Promise<QueryResult>] {
+  return scheduleQuery(
+    input,
+    parameters,
     boltConnection.ROUTED_WRITE_CONNECTION,
-    id,
-    cancelable,
-    {
-      ...connectionProperties,
-      txMetadata,
-      useDb: useDb || _useDb,
-      autoCommit
-    }
+    options
   )
-  const workerPromise = setupBoltWorker(
-    boltWorkPool,
-    id,
-    payload,
-    onLostConnection
-  )
-  return [id, workerPromise]
 }
-
 function routedReadTransaction(
-  input: any,
-  parameters: any,
-  requestMetaData: any = {}
+  input: string,
+  parameters: unknown,
+  options: QueryExecutionOptions = {}
 ): Promise<QueryResult> {
-  const {
-    requestId = null,
-    cancelable = false,
-    onLostConnection = () => {},
-    txMetadata = undefined,
-    useDb = null
-  } = requestMetaData
-  const id = requestId || v4()
-  const payload = getWorkerPayloadForRunningCypherMessage(
+  return scheduleQuery(
     input,
-    mappings.recursivelyTypeGraphItems(parameters),
+    parameters,
     boltConnection.ROUTED_READ_CONNECTION,
-    id,
-    cancelable,
-    {
-      ...connectionProperties,
-      txMetadata,
-      useDb: useDb || _useDb
-    }
-  )
-  const workerPromise = setupBoltWorker(
-    boltWorkPool,
-    id,
-    payload,
-    onLostConnection
-  )
-  return workerPromise
+    options
+  )[1]
 }
-
 function directTransaction(
-  input: any,
-  parameters: any,
-  requestMetaData: any = {}
+  input: string,
+  parameters: unknown,
+  options: QueryExecutionOptions = {}
 ): Promise<QueryResult> {
-  const {
-    requestId = null,
-    cancelable = false,
-    onLostConnection = () => {},
-    txMetadata = undefined,
-    useDb = null
-  } = requestMetaData
-  const id = requestId || v4()
-  const payload = getWorkerPayloadForRunningCypherMessage(
+  return scheduleQuery(
     input,
-    mappings.recursivelyTypeGraphItems(parameters),
+    parameters,
     boltConnection.DIRECT_CONNECTION,
-    id,
-    cancelable,
-    {
-      ...connectionProperties,
-      txMetadata,
-      useDb: useDb || _useDb
-    }
-  )
-  const workerPromise = setupBoltWorker(
-    boltWorkPool,
-    id,
-    payload,
-    onLostConnection
-  )
-  return workerPromise
+    options
+  )[1]
 }
 
 async function backgroundWorkerlessRoutedRead(
@@ -224,6 +232,7 @@ const closeConnectionInWorkers = (): void => {
 }
 
 export default {
+  getConnectionGeneration: () => generation,
   backgroundWorkerlessRoutedRead,
   quickVerifyConnectivity: boltConnection.quickVerifyConnectivity,
   hasMultiDbSupport: boltConnection.hasMultiDbSupport,
@@ -231,9 +240,13 @@ export default {
   directConnect: boltConnection.directConnect,
   openConnection,
   closeConnection: () => {
+    generation++
+    openingConnection = undefined
+    boltWorkPool.cancelAllQueued()
     connectionProperties = null
-    boltConnection.closeGlobalConnection()
+    const closing = boltConnection.closeGlobalConnection()
     closeConnectionInWorkers()
+    return closing
   },
   directTransaction,
   routedReadTransaction,

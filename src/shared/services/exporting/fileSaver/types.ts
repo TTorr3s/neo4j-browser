@@ -39,6 +39,7 @@ export interface SaveFilePickerOptions {
  * Writable stream returned by FileSystemFileHandle.createWritable()
  */
 export interface WritableFileStream {
+  abort?: () => Promise<void>
   write(data: BufferSource | Blob | string): Promise<void>
   close(): Promise<void>
 }

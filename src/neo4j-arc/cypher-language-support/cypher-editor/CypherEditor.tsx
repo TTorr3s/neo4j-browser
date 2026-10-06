@@ -99,8 +99,13 @@ export type CypherEditorProps = {
   onChange?: (value: string) => void
 
   onDisplayHelpKeys?: () => void
+  diagnosticsSchema?: unknown
+  diagnosticsConnection?: unknown
   onExecute?: (value: string) => void
-  sendCypherQuery?: (query: string) => Promise<QueryResult>
+  sendCypherQuery?: (
+    query: string,
+    signal?: AbortSignal
+  ) => Promise<QueryResult>
   additionalCommands?: Partial<
     Record<
       monaco.KeyCode,
@@ -113,6 +118,7 @@ export type CypherEditorProps = {
 }
 
 export interface CypherEditorHandle {
+  cancelDiagnostics?: () => void
   focus: () => void
   getValue: () => string
   setValue: (value: string) => void
@@ -198,6 +204,8 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
 
       onDisplayHelpKeys = () => undefined,
       onExecute,
+      diagnosticsSchema,
+      diagnosticsConnection,
       sendCypherQuery = () =>
         Promise.resolve({
           result: { summary: { notifications: [] } }
@@ -232,6 +240,42 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
     const draftRef = useRef('')
     const [isEditorFocusable, setIsEditorFocusable] = useState(true)
     const [editorError, setEditorError] = useState<string | null>(null)
+
+    const executedVersionRef = useRef<number | undefined>(undefined)
+    const cancelDiagnostics = () => {
+      diagnosticsRef.current?.abort()
+      executedVersionRef.current = editorRef.current
+        ?.getModel()
+        ?.getVersionId?.()
+    }
+    const diagnosticsRef = useRef<AbortController | null>(null)
+    const latestPropsRef = useRef({
+      onChange,
+      onExecute,
+      sendCypherQuery,
+      useDb,
+      onDisplayHelpKeys,
+      additionalCommands,
+      diagnosticsSchema,
+      diagnosticsConnection
+    })
+    latestPropsRef.current = {
+      onChange,
+      onExecute,
+      sendCypherQuery,
+      useDb,
+      onDisplayHelpKeys,
+      additionalCommands,
+      diagnosticsSchema,
+      diagnosticsConnection
+    }
+    useEffect(() => {
+      diagnosticsRef.current?.abort()
+      debouncedUpdateCodeRef.current?.()
+      return () => {
+        diagnosticsRef.current?.abort()
+      }
+    }, [sendCypherQuery, useDb, diagnosticsSchema, diagnosticsConnection])
 
     // Ref to keep history current for Monaco action closures
     // Monaco actions are created once on mount and capture variables by closure.
@@ -432,7 +476,12 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
     // Add warnings based on parsed statements
     const addWarnings = useCallback(
       (statements: QueryOrCommand[]): void => {
+        diagnosticsRef.current?.abort()
+        const controller = new AbortController()
+        diagnosticsRef.current = controller
         const model = editorRef.current?.getModel()
+        const version = model?.getVersionId()
+        const context = latestPropsRef.current
         if (!statements.length || !model) return
 
         const monacoId = getMonacoId()
@@ -456,6 +505,8 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
           ])
         }
 
+        if (version === executedVersionRef.current) return
+
         // add a warning for each notification returned by explain query
         statements.forEach(statement => {
           const text = statement.getText()
@@ -464,11 +515,22 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
           }
           const statementLineNumber = statement.start.line - 1
 
-          sendCypherQuery(EXPLAIN_QUERY_PREFIX + text)
+          latestPropsRef.current
+            .sendCypherQuery(EXPLAIN_QUERY_PREFIX + text, controller.signal)
             .then((result: QueryResult) => {
               // Check if component is still mounted before updating markers
               // This prevents memory leaks and errors from accessing disposed resources
-              if (!isMountedRef.current) {
+              if (
+                context.sendCypherQuery !==
+                  latestPropsRef.current.sendCypherQuery ||
+                context.diagnosticsSchema !==
+                  latestPropsRef.current.diagnosticsSchema ||
+                context.diagnosticsConnection !==
+                  latestPropsRef.current.diagnosticsConnection ||
+                !isMountedRef.current ||
+                controller.signal.aborted ||
+                model.getVersionId() !== version
+              ) {
                 return
               }
 
@@ -509,6 +571,9 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
       },
       [enableMultiStatementMode, getMonacoId, sendCypherQuery]
     )
+
+    const addWarningsRef = useRef(addWarnings)
+    addWarningsRef.current = addWarnings
 
     // Content update handler
     const onContentUpdate = useCallback((): void => {
@@ -558,6 +623,7 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
     useImperativeHandle(
       ref,
       () => ({
+        cancelDiagnostics,
         focus: () => {
           editorRef.current?.focus()
         },
@@ -604,8 +670,10 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
         try {
           const text =
             editorRef.current?.getModel()?.getLinesContent().join('\n') || ''
-          onChange?.(text)
-          addWarnings(parse(text).referencesListener.queriesAndCommands)
+          latestPropsRef.current.onChange?.(text)
+          addWarningsRef.current(
+            parse(text).referencesListener.queriesAndCommands
+          )
         } catch (e) {
           console.warn('[CypherEditor] Content update error:', e)
         }
@@ -682,7 +750,8 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
                 const currentValue = editorRef.current?.getValue() || ''
                 const onlyWhitespace = currentValue.trim() === ''
                 if (!onlyWhitespace) {
-                  onExecute(currentValue)
+                  cancelDiagnostics()
+                  latestPropsRef.current.onExecute?.(currentValue)
                   setCurrentHistoryIndex(UNRUN_CMD_HISTORY_INDEX)
                 }
               }
@@ -744,7 +813,8 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
               const currentValue = editorRef.current?.getValue() || ''
               const onlyWhitespace = currentValue.trim() === ''
               if (!onlyWhitespace) {
-                onExecute(currentValue)
+                cancelDiagnostics()
+                latestPropsRef.current.onExecute?.(currentValue)
                 setCurrentHistoryIndex(UNRUN_CMD_HISTORY_INDEX)
               }
             }
@@ -775,7 +845,7 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
           id: `${editorId}-ctrl-period`,
           label: 'Display Help Keys',
           keybindings: [KeyMod.CtrlCmd | KeyCode.Period],
-          run: () => onDisplayHelpKeys()
+          run: () => latestPropsRef.current.onDisplayHelpKeys?.()
         })
       )
 
@@ -805,7 +875,9 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
             precondition: command.context,
             run: () => {
               if (editorRef.current) {
-                command.handler(editorRef.current)
+                latestPropsRef.current.additionalCommands[key]?.handler(
+                  editorRef.current
+                )
               }
             }
           })
@@ -816,7 +888,7 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
       const model = editorRef.current.getModel()
       if (model) {
         monaco.editor.setModelMarkers(model, monacoId, [])
-        const dbName = useDb || ''
+        const dbName = latestPropsRef.current.useDb || ''
         editorRef.current.updateOptions({
           lineNumbersMinChars:
             dbName.length &&
@@ -830,12 +902,13 @@ export const CypherEditor = forwardRef<CypherEditorHandle, CypherEditorProps>(
       // Store event listener disposables for cleanup
       editorEventDisposablesRef.current.push(
         editorRef.current.onDidChangeModelContent(() => {
+          diagnosticsRef.current?.abort()
           const currentModel = editorRef.current?.getModel()
           if (!currentModel) return
 
           monaco.editor.setModelMarkers(currentModel, monacoId, [])
 
-          const dbName = useDb || ''
+          const dbName = latestPropsRef.current.useDb || ''
           editorRef.current?.updateOptions({
             lineNumbersMinChars:
               dbName.length &&

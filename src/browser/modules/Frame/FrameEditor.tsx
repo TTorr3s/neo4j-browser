@@ -18,8 +18,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { KeyCode } from 'monaco-editor/editor/editor.api'
-import { QueryResult } from 'neo4j-driver'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { connect } from 'react-redux'
 import { withBus } from 'react-suber'
 import { Action, Dispatch } from 'redux'
@@ -47,11 +46,9 @@ import {
   StopIcon
 } from 'browser-components/icons/LegacyIcons'
 import { base, stopIconColor } from 'browser-styles/themes'
-import { NEO4J_BROWSER_USER_ACTION_QUERY } from 'services/bolt/txMetadata'
+import { requestEditorDiagnostics } from 'services/EditorDiagnosticsService'
 import { GlobalState } from 'shared/globalState'
 import * as commands from 'shared/modules/commands/commandsDuck'
-import { applyParamGraphTypes } from 'shared/modules/commands/helpers/cypher'
-import { CYPHER_REQUEST } from 'shared/modules/cypher/cypherDuck'
 import { addFavorite } from 'shared/modules/favorites/favoritesDuck'
 import { Frame } from 'shared/modules/frames/framesDuck'
 import { getParams } from 'shared/modules/params/paramsDuck'
@@ -73,6 +70,8 @@ type FrameEditorBaseProps = {
   exportItems: ExportItem[]
   copyItems: CopyItem[]
   bus: Bus
+  diagnosticsSchema?: unknown
+  diagnosticsConnection?: unknown
   params: Record<string, unknown>
   heightMode?: EditorHeightMode
   fixedHeight?: number | null
@@ -93,7 +92,7 @@ type FrameEditorProps = FrameEditorBaseProps & {
   onTitlebarCmdClick: (cmd: string) => void
 }
 
-function FrameEditor({
+export function FrameEditor({
   request,
   codeFontLigatures,
   enableMultiStatementMode,
@@ -106,10 +105,24 @@ function FrameEditor({
   copyItems,
   bus,
   params,
+  diagnosticsSchema,
+  diagnosticsConnection,
   heightMode = 'auto',
   fixedHeight = null,
   editorHandleRef
 }: FrameEditorProps) {
+  const sendDiagnostics = useCallback(
+    (text: string, signal?: AbortSignal) =>
+      requestEditorDiagnostics(
+        bus,
+        text,
+        params,
+        frame.useDb,
+        signal,
+        diagnosticsSchema
+      ),
+    [bus, params, frame.useDb, diagnosticsSchema, diagnosticsConnection]
+  )
   const isFixedHeight = heightMode === 'fixed'
   const [editorValue, setEditorValue] = useState(frame.cmd)
   const [renderEditor, setRenderEditor] = useState(
@@ -131,6 +144,7 @@ function FrameEditor({
   }, [isFixedHeight])
 
   function run(cmd: string) {
+    editorRef.current?.cancelDiagnostics?.()
     reRun(frame, cmd)
   }
   function onPreviewClick() {
@@ -216,30 +230,9 @@ function FrameEditor({
               }}
               useDb={frame.useDb}
               value={editorValue}
-              sendCypherQuery={(text: string) =>
-                new Promise((res, rej) => {
-                  const timeout = setTimeout(
-                    () => rej(new Error('Query timeout')),
-                    30000
-                  )
-                  bus.self(
-                    CYPHER_REQUEST,
-                    {
-                      query: text,
-                      queryType: NEO4J_BROWSER_USER_ACTION_QUERY,
-                      params: applyParamGraphTypes(params)
-                    },
-                    (response: { result: QueryResult; success?: boolean }) => {
-                      clearTimeout(timeout)
-                      if (response.success === true) {
-                        res(response.result)
-                      } else {
-                        rej(response.result)
-                      }
-                    }
-                  )
-                })
-              }
+              diagnosticsSchema={diagnosticsSchema}
+              diagnosticsConnection={diagnosticsConnection}
+              sendCypherQuery={sendDiagnostics}
             />
           </EditorContainer>
         ) : (
@@ -265,7 +258,7 @@ function FrameEditor({
         ) : (
           <StyledEditorButton
             data-testid="rerunFrameButton"
-            onClick={() => run(editorValue)}
+            onClick={() => run(editorRef.current?.getValue() ?? editorValue)}
             color={base.primary}
           >
             <RunIcon width={16} title={'Rerun'} />
@@ -300,6 +293,8 @@ const mapStateToProps = (
     request,
     codeFontLigatures: codeFontLigatures(state),
     enableMultiStatementMode: shouldEnableMultiStatementMode(state),
+    diagnosticsSchema: state.meta,
+    diagnosticsConnection: state.connections,
     params: getParams(state)
   }
 }

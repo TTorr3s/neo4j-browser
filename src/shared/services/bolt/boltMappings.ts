@@ -511,6 +511,23 @@ export const applyGraphTypes = (
           applyGraphTypes(item.nanosecond),
           applyGraphTypes(item.timeZoneOffsetSeconds)
         )
+      case 'Vector': {
+        const constructors = {
+          INT8: Int8Array,
+          INT16: Int16Array,
+          INT32: Int32Array,
+          INT64: BigInt64Array,
+          FLOAT32: Float32Array,
+          FLOAT64: Float64Array
+        }
+        const constructor =
+          constructors[item.vectorType as keyof typeof constructors]
+        const values =
+          item.vectorType === 'INT64'
+            ? item.values.map((value: string) => BigInt(value))
+            : item.values
+        return new types.Vector(new constructor(values))
+      }
       case 'Integer':
         return neo4j.int(tmpItem)
       default:
@@ -541,6 +558,16 @@ export const recursivelyTypeGraphItems = (
   }
   if (Array.isArray(item)) {
     return item.map(i => recursivelyTypeGraphItems(i, types))
+  }
+  if (neo4j.isVector(item)) {
+    return {
+      [reservedTypePropertyName]: 'Vector',
+      vectorType: item.getType(),
+      values: Array.from(
+        item.asTypedArray() as Iterable<number | bigint>,
+        value => (typeof value === 'bigint' ? value.toString() : value)
+      )
+    }
   }
   if (item instanceof types.Node) {
     const tmp = copyAndType(item, types)

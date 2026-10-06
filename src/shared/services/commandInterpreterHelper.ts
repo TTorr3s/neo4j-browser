@@ -19,6 +19,7 @@
  */
 import { v4 } from 'uuid'
 
+import { shouldRefreshMetadata } from './bolt/queryEffects'
 import { getCommandAndParam } from './commandUtils'
 import { unescapeCypherIdentifier } from './utils'
 import { getLatestFromFrameStack } from 'browser/modules/Stream/stream.utils'
@@ -64,12 +65,12 @@ import {
   useDb
 } from 'shared/modules/connections/connectionsDuck'
 import {
+  SYSTEM_DB,
   fetchMetaData,
   findDatabaseByNameOrAlias,
   getAvailableSettings,
   getDatabases,
   getRemoteContentHostnameAllowlist,
-  SYSTEM_DB,
   update as updateMetadata
 } from 'shared/modules/dbMeta/dbMetaDuck'
 import { getUserCapabilities } from 'shared/modules/features/featuresDuck'
@@ -84,6 +85,7 @@ import {
   REQUEST_STATUS_ERROR,
   REQUEST_STATUS_PENDING,
   REQUEST_STATUS_SUCCESS,
+  getReferencedRequests,
   getRequest,
   update as updateQueryResult
 } from 'shared/modules/requests/requestsDuck'
@@ -441,16 +443,27 @@ const availableCommands = [
           requestId: id
         })
       )
+      let refreshMetadata = true
       return request
         .then((res: any) => {
-          put(updateQueryResult(id, res, REQUEST_STATUS_SUCCESS))
+          refreshMetadata = shouldRefreshMetadata(res.summary)
+          put(
+            updateQueryResult(
+              id,
+              getReferencedRequests(store.getState()).has(id) ? res : null,
+              REQUEST_STATUS_SUCCESS
+            )
+          )
           put(successfulCypher(action.cmd))
           return res
         })
         .catch((e: any) => {
           const request = getRequest(store.getState(), id)
           // Only update error statuses for pending queries
-          if (request.status !== REQUEST_STATUS_PENDING) {
+          if (
+            !request ||
+            ![REQUEST_STATUS_PENDING, 'canceling'].includes(request.status)
+          ) {
             return
           }
           put(updateQueryResult(id, e, REQUEST_STATUS_ERROR))
@@ -458,7 +471,7 @@ const availableCommands = [
           throw e
         })
         .finally(() => {
-          put(fetchMetaData())
+          if (refreshMetadata) put(fetchMetaData())
         })
     }
   },

@@ -18,7 +18,6 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { KeyCode } from 'monaco-editor/editor/editor.api'
-import { QueryResult } from 'neo4j-driver'
 import {
   Dispatch,
   type JSX,
@@ -69,15 +68,13 @@ import {
   FULLSCREEN_SHORTCUT,
   printShortcut
 } from 'browser/modules/App/keyboardShortcuts'
-import { NEO4J_BROWSER_USER_ACTION_QUERY } from 'services/bolt/txMetadata'
+import { requestEditorDiagnostics } from 'services/EditorDiagnosticsService'
 import { GlobalState } from 'shared/globalState'
 import {
   commandSources,
   executeCommand
 } from 'shared/modules/commands/commandsDuck'
-import { applyParamGraphTypes } from 'shared/modules/commands/helpers/cypher'
 import { getUseDb } from 'shared/modules/connections/connectionsDuck'
-import { CYPHER_REQUEST } from 'shared/modules/cypher/cypherDuck'
 import {
   EDIT_CONTENT,
   EXPAND,
@@ -103,6 +100,8 @@ type EditorFrameProps = {
   history: string[]
   updateFavorite: (id: string, value: string) => void
   useDb: null | string
+  diagnosticsSchema?: unknown
+  diagnosticsConnection?: unknown
   params: Record<string, unknown>
 }
 
@@ -121,8 +120,22 @@ export function MainEditor({
   history,
   updateFavorite,
   useDb,
-  params
+  params,
+  diagnosticsSchema,
+  diagnosticsConnection
 }: EditorFrameProps): JSX.Element {
+  const sendDiagnostics = useCallback(
+    (text: string, signal?: AbortSignal) =>
+      requestEditorDiagnostics(
+        bus,
+        text,
+        params,
+        useDb,
+        signal,
+        diagnosticsSchema
+      ),
+    [bus, params, useDb, diagnosticsSchema, diagnosticsConnection]
+  )
   const [unsaved, setUnsaved] = useState(false)
   const [isFullscreen, setFullscreen] = useState(false)
   const [currentlyEditing, setCurrentlyEditing] = useState<SavedScript | null>(
@@ -230,6 +243,7 @@ export function MainEditor({
 
   function createRunCommandFunction(source: string) {
     return () => {
+      editorRef.current?.cancelDiagnostics?.()
       executeCommand(editorRef.current?.getValue() || '', source)
       editorRef.current?.setValue('')
       setCurrentlyEditing(null)
@@ -285,30 +299,9 @@ export function MainEditor({
                 }
               }}
               useDb={useDb}
-              sendCypherQuery={(text: string) =>
-                new Promise((res, rej) => {
-                  const timeout = setTimeout(
-                    () => rej(new Error('Query timeout')),
-                    30000
-                  )
-                  bus.self(
-                    CYPHER_REQUEST,
-                    {
-                      query: text,
-                      queryType: NEO4J_BROWSER_USER_ACTION_QUERY,
-                      params: applyParamGraphTypes(params)
-                    },
-                    (response: { result: QueryResult; success?: boolean }) => {
-                      clearTimeout(timeout)
-                      if (response.success === true) {
-                        res(response.result)
-                      } else {
-                        rej(response.result)
-                      }
-                    }
-                  )
-                })
-              }
+              diagnosticsSchema={diagnosticsSchema}
+              diagnosticsConnection={diagnosticsConnection}
+              sendCypherQuery={sendDiagnostics}
             />
           </EditorContainer>
           {currentlyEditing && (
@@ -372,6 +365,8 @@ const mapStateToProps = (state: GlobalState) => {
     enableMultiStatementMode: shouldEnableMultiStatementMode(state),
     history: getHistory(state),
     useDb: getUseDb(state),
+    diagnosticsSchema: state.meta,
+    diagnosticsConnection: state.connections,
     params: getParams(state)
   }
 }

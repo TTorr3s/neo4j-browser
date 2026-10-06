@@ -24,5 +24,5 @@ import { handleBoltWorkerMessage } from './handleBoltWorkerMessage'
 declare const self: ServiceWorker
 self.addEventListener(
   'message',
-  handleBoltWorkerMessage(self.postMessage) as any
+  handleBoltWorkerMessage(self.postMessage.bind(self)) as any
 )
