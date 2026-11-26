@@ -19,7 +19,12 @@
  */
 import { v4 as uuidv4 } from 'uuid'
 
+import {
+  IMPORT_FAVORITES,
+  ImportFavoritesAction
+} from './importFavoritesAction'
 import { getBrowserName } from 'services/utils'
+import type { GlobalState } from 'shared/globalState'
 import {
   APP_START,
   AppStartAction,
@@ -36,32 +41,35 @@ export const LOAD_FAVORITES = 'favorites/LOAD_FAVORITES'
 export const SYNC_FAVORITES = 'favorites/SYNC_FAVORITES'
 export const UPDATE_FAVORITE_CONTENT = 'favorites/UPDATE_FAVORITE_CONTENT'
 export const MOVE_FAVORITE = 'favorites/MOVE_FAVORITES'
-export const RENAME_FAVORITE = 'favorites/RENAME_FAVORITES'
+export const EDIT_FAVORITE = 'favorites/EDIT_FAVORITE'
 export const UPDATE_FAVORITES = 'favorites/UPDATE_FAVORITES'
 
-type FavoriteAction =
+export type FavoriteAction =
+  | ImportFavoritesAction
   | AppStartAction
   | UserClearAction
   | AddFavoriteAction
   | RemoveFavoriteAction
   | LoadFavoritesAction
-  | RemoveFavoriteAction
   | RemoveFavoritesAction
   | UpdateFavoriteContentAction
   | SyncFavoriteAction
   | MoveFavoriteAction
-  | RenameFavoriteAction
+  | EditFavoriteAction
   | UpdateFavoriteAction
 
-export const getFavorites = (state: any): Favorite[] => state[NAME]
-export const getFavorite = (state: any, id: string): Favorite | undefined =>
-  state.find((favorite: any) => favorite.id === id)
+export const getFavorites = (state: GlobalState): Favorite[] => state[NAME]
+export const getFavorite = (
+  state: Favorite[],
+  id: string
+): Favorite | undefined => state.find(favorite => favorite.id === id)
 
 const versionSize = 20
 
 export type Favorite = {
   id?: string
   content: string
+  name?: string
   folder?: string // missing if in root
   not_executable?: boolean
 }
@@ -69,53 +77,42 @@ export type Favorite = {
 // reducer
 const initialState: Favorite[] = []
 
-const removeFavoriteById = (state: any, id: any) =>
-  state.filter((favorite: any) => favorite.id !== id)
-const removeFavoritesById = (state: any, ids: any) =>
-  state.filter((favorite: any) => !ids.includes(favorite.id))
+const ensureFavoriteIds = (favorites: Favorite[]): Favorite[] =>
+  favorites.map(favorite =>
+    favorite.id ? favorite : { ...favorite, id: uuidv4() }
+  )
 
 export default function reducer(
   state: Favorite[] = initialState,
   action: FavoriteAction
 ): Favorite[] {
   switch (action.type) {
+    case IMPORT_FAVORITES:
+      return mergeFavorites(state, action.favorites)
     case REMOVE_FAVORITE:
-      return removeFavoriteById(state, action.id)
+      return state.filter(favorite => favorite.id !== action.id)
     case REMOVE_FAVORITES:
-      return removeFavoritesById(state, action.ids)
+      if (!action.ids.length) return state
+      const ids = new Set(action.ids)
+      return state.filter(favorite => !favorite.id || !ids.has(favorite.id))
     case ADD_FAVORITE:
       return state.concat([{ id: action.id || uuidv4(), content: action.cmd }])
     case MOVE_FAVORITE:
-      const updatedFavorites = updateFavoriteFields(state, action.id, {
-        folder: action.folder
+      return updateFavoriteFields(state, action.id, { folder: action.folder })
+    case EDIT_FAVORITE:
+      return updateFavoriteFields(state, action.id, {
+        name: action.name,
+        content: action.content
       })
-      return mergeFavorites(initialState, updatedFavorites)
-    case RENAME_FAVORITE:
-      const fav = getFavorite(state, action.id)
-      if (!fav) {
-        return state
-      }
-
-      const newContent = contentWithNewName(fav, action.name)
-      const updated = updateFavoriteFields(state, action.id, {
-        content: newContent
-      })
-
-      return mergeFavorites(initialState, updated)
     case UPDATE_FAVORITE_CONTENT:
-      return mergeFavorites(
-        initialState,
-        updateFavoriteFields(state, action.id, {
-          content: action.cmd
-        })
-      )
+      return updateFavoriteFields(state, action.id, { content: action.cmd })
     case LOAD_FAVORITES:
     case UPDATE_FAVORITES:
-      return mergeFavorites(action.favorites, state)
+      return mergeFavorites(ensureFavoriteIds(action.favorites), state)
     case USER_CLEAR:
       return initialState
     case APP_START:
-      return mergeFavorites(initialState, state)
+      return ensureFavoriteIds(state)
     default:
       return state
   }
@@ -201,17 +198,18 @@ export function moveFavorite(id: string, folder?: string): MoveFavoriteAction {
   }
 }
 
-type RenameFavoriteAction = {
-  type: typeof RENAME_FAVORITE
+type EditFavoriteAction = {
+  type: typeof EDIT_FAVORITE
   id: string
   name: string
+  content: string
 }
-export function renameFavorite(id: string, name: string): RenameFavoriteAction {
-  return {
-    type: RENAME_FAVORITE,
-    id,
-    name
-  }
+export function editFavorite(
+  id: string,
+  name: string,
+  content: string
+): EditFavoriteAction {
+  return { type: EDIT_FAVORITE, id, name, content }
 }
 
 type UpdateFavoriteAction = {
@@ -293,25 +291,9 @@ function updateFavoriteFields(
   id: string,
   updates: Partial<Favorite>
 ): Favorite[] {
-  const fav = getFavorite(state, id)
-  if (!fav) {
-    return state
-  }
-
-  const mergedFavorite: Favorite = {
-    ...fav,
-    ...updates
-  }
-  return state.map(fav => (fav.id === id ? mergedFavorite : fav))
-}
-
-function contentWithNewName(script: Favorite, newName: string): string {
-  // Name of favorite is the comment on the first line by convention
-  const [nameLine, ...NonNamecontents] = script.content.split('\n')
-  const alreadyHasName = nameLine.startsWith('//')
-  return alreadyHasName
-    ? `//${newName}
-${NonNamecontents.join('\n')}`
-    : `//${newName}
-${script.content}`
+  const index = state.findIndex(favorite => favorite.id === id)
+  if (index < 0) return state
+  const updated = state.slice()
+  updated[index] = { ...state[index], ...updates }
+  return updated
 }

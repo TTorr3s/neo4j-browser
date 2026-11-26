@@ -61,7 +61,7 @@ describe('Commands', () => {
     cy.get('[data-testid="frameCommand"]').contains(':help help')
     // lose focus
     cy.get('[data-testid=navigationFavorites]').click()
-    cy.get('[data-testid=navigationFavorites]').click()
+    cy.get('[aria-label="Close favorites"]').click()
     cy.get('#monaco-main-editor > .monaco-editor').should(
       'not.have.class',
       'focused'

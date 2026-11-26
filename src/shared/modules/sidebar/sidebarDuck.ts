@@ -43,7 +43,6 @@ type DrawerId =
   | 'db'
   | 'documents'
   | 'sync'
-  | 'favorites'
   | 'about'
   | 'settings'
   | 'themes'

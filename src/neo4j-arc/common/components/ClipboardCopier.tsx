@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import { useState, type JSX } from 'react'
+import { type JSX, useState } from 'react'
 import styled from 'styled-components'
 
 import { CopyIcon } from '../icons/Icons'
@@ -81,7 +81,10 @@ const PopupTextContainer = styled.span`
   padding: 0 5px;
 `
 
-export function copyToClipboard(text: string): Promise<void> {
+export function copyToClipboard(
+  text: string,
+  container: HTMLElement = document.body
+): Promise<void> {
   // navigator clipboard requires https
   if (navigator.clipboard && window.isSecureContext) {
     return navigator.clipboard.writeText(text)
@@ -92,12 +95,17 @@ export function copyToClipboard(text: string): Promise<void> {
     textArea.style.position = 'fixed'
     textArea.style.left = '-999999px'
     textArea.style.top = '-999999px'
-    document.body.appendChild(textArea)
+    const previouslyFocused = document.activeElement
+    container.appendChild(textArea)
     textArea.focus()
     textArea.select()
     return new Promise<void>((resolve, reject) => {
-      document.execCommand('copy') ? resolve() : reject()
-      textArea.remove()
+      try {
+        document.execCommand('copy') ? resolve() : reject()
+      } finally {
+        textArea.remove()
+        if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus()
+      }
     })
   }
 }

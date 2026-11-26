@@ -33,7 +33,7 @@ describe('sidebarDuck', () => {
 
   test('should switch drawer when a different one already is open', () => {
     const initialState: SidebarState = {
-      drawer: 'favorites',
+      drawer: 'notes',
       draftScript: null,
       scriptId: null
     }
@@ -54,17 +54,17 @@ describe('sidebarDuck', () => {
   })
 
   test('should support setting a draft script', () => {
-    const action = setDraftScript('test', 'favorites')
+    const action = setDraftScript('test', 'notes')
     const nextState = reducer(undefined, action)
     expect(nextState.draftScript).toEqual('test')
   })
 
   test('clears draft script when toggled', () => {
-    const action = setDraftScript('test', 'favorites')
+    const action = setDraftScript('test', 'notes')
     const nextState = reducer(undefined, action)
     expect(nextState.draftScript).toEqual('test')
 
-    const toggleAction = toggle('favorites')
+    const toggleAction = toggle('notes')
     const lastState = reducer(nextState, toggleAction)
     expect(lastState.draftScript).toEqual(null)
   })

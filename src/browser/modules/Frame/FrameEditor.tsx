@@ -23,6 +23,7 @@ import { connect } from 'react-redux'
 import { withBus } from 'react-suber'
 import { Action, Dispatch } from 'redux'
 import { Bus } from 'suber'
+import { v4 as uuidv4 } from 'uuid'
 
 import {
   CypherEditor,
@@ -32,6 +33,7 @@ import {
 
 import { MAIN_WRAPPER_DOM_ID } from '../App/App'
 import { EditorContainer, Header } from '../Editor/styled'
+import { OPEN_FAVORITES_DIALOG } from '../Favorites/openFavorites'
 import { DottedLineHover } from '../Stream/styled'
 import ExportButton, { CopyItem, ExportItem } from './ExportButton'
 import {
@@ -62,7 +64,6 @@ import {
   codeFontLigatures,
   shouldEnableMultiStatementMode
 } from 'shared/modules/settings/settingsDuck'
-import * as sidebar from 'shared/modules/sidebar/sidebarDuck'
 
 type FrameEditorBaseProps = {
   frame: Frame
@@ -86,7 +87,7 @@ type FrameEditorProps = FrameEditorBaseProps & {
   request: BrowserRequest | null
   codeFontLigatures: boolean
   enableMultiStatementMode: boolean
-  newFavorite: (cmd: string) => void
+  newFavorite: (cmd: string) => string
   cancelQuery: (requestId: string) => void
   reRun: (obj: Frame, cmd: string) => void
   onTitlebarCmdClick: (cmd: string) => void
@@ -270,7 +271,10 @@ export function FrameEditor({
           title="Save as Favorite"
           dataTestId="frame-Favorite"
           onClick={() => {
-            newFavorite(editorValue)
+            const favoriteId = newFavorite(
+              editorRef.current?.getValue() ?? editorValue
+            )
+            bus.send(OPEN_FAVORITES_DIALOG, { favoriteId })
           }}
         >
           <SaveFavoriteIcon />
@@ -302,8 +306,9 @@ const mapStateToProps = (
 const mapDispatchToProps = (dispatch: Dispatch<Action>) => {
   return {
     newFavorite: (cmd: string) => {
-      dispatch(addFavorite(cmd))
-      dispatch(sidebar.open('favorites'))
+      const id = uuidv4()
+      dispatch(addFavorite(cmd, id))
+      return id
     },
     cancelQuery: (requestId: string) => {
       dispatch(cancelRequest(requestId))

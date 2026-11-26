@@ -68,7 +68,12 @@ export function useKeyboardShortcuts(bus: Bus): void {
 
   const focusEditorOnSlash = useCallback(
     (e: KeyboardEvent): void => {
-      if (isOutsideTextArea(e) && matchesShortcut(e, FOCUS_SHORTCUT)) {
+      const target = e.target as HTMLElement
+      if (
+        !target.closest('dialog[open]') &&
+        isOutsideTextArea(e) &&
+        matchesShortcut(e, FOCUS_SHORTCUT)
+      ) {
         e.preventDefault()
         trigger(FOCUS)
       }

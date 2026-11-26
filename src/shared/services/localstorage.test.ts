@@ -101,6 +101,42 @@ describe('localstorage', () => {
     )
   })
 
+  it('restores previously stored folders if saving an import exceeds storage quota', () => {
+    const previous = {
+      folders: [{ id: 'old-folder', name: 'Existing' }],
+      documents: [{ id: 'old-favorite', content: 'RETURN 1' }]
+    }
+    const persisted = new Map([
+      ['neo4j.folders', JSON.stringify(previous.folders)],
+      ['neo4j.documents', JSON.stringify(previous.documents)]
+    ])
+    ls.setStorage({
+      getItem: key => persisted.get(key) ?? null,
+      setItem: (key, value) => {
+        if (key === 'neo4j.documents') {
+          throw new DOMException('Storage is full', 'QuotaExceededError')
+        }
+        persisted.set(key, value)
+      }
+    } as Storage)
+
+    expect(
+      ls.persistFavoriteChanges(previous, {
+        folders: [...previous.folders, { id: 'new-folder', name: 'New' }],
+        documents: [
+          ...previous.documents,
+          { id: 'new-favorite', content: 'RETURN 2' }
+        ]
+      })
+    ).toBe(false)
+    expect(persisted.get('neo4j.folders')).toBe(
+      JSON.stringify(previous.folders)
+    )
+    expect(persisted.get('neo4j.documents')).toBe(
+      JSON.stringify(previous.documents)
+    )
+  })
+
   describe('localstorage redux middleware', () => {
     beforeEach(() => {
       jest.useFakeTimers()

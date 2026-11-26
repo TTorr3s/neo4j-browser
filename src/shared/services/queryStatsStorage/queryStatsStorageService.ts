@@ -32,7 +32,7 @@ import { QueryStat } from './types'
  * Singleton service for managing query execution statistics in IndexedDB.
  *
  * Tracks how many times each query has been executed and when it was last run.
- * Provides top-N and recent-N query lookups for the favorites sidebar.
+ * Provides top-N and recent-N query lookups for the Favorites dialog.
  *
  * Graceful degradation: all methods catch errors internally and never throw,
  * ensuring query execution is never blocked by stats tracking failures.

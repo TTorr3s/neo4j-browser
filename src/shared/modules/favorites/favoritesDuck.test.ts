@@ -80,6 +80,30 @@ describe('favorites reducer', () => {
       content: 'foo'
     })
   })
+  test('edits the name and content together, preserving folder and other favorites', () => {
+    const first = {
+      id: 'a',
+      content: '// Legacy name\nRETURN 1',
+      folder: 'reports'
+    }
+    const second = { id: 'b', content: 'RETURN 2' }
+    const initialState = [first, second]
+    const action = favorites.editFavorite(
+      'a',
+      'New name',
+      '// A query comment\nRETURN 3'
+    )
+    const next = reducer(initialState, action)
+
+    expect(next[0]).toEqual({
+      ...first,
+      name: 'New name',
+      content: '// A query comment\nRETURN 3'
+    })
+    expect(next[1]).toBe(second)
+    expect(reducer([second], action)).toEqual([second])
+  })
+
   test('should update favorite by id', () => {
     const favoriteScript1 = {
       id: uuidv4(),

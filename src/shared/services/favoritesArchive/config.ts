@@ -17,7 +17,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import SavedScripts from './SavedScripts'
+export const CYPHER_FILE_EXTENSION = '.cypher'
+export const CYPHER_MIME_TYPE = 'application/x-cypher-query'
 
-export default SavedScripts
-export { getScriptDisplayName, defaultNameFromDisplayContent } from './utils'
+export const favoritesArchiveLimits = {
+  compressedBytes: 5 * 1024 * 1024,
+  entries: 500,
+  queryBytes: 256 * 1024,
+  expandedBytes: 1024 * 1024
+}
+
+export const FAVORITE_ZIP_COMMENT_PREFIX = 'neo4j-browser-favorite:'

@@ -47,7 +47,6 @@ import {
   ScriptTitle
 } from './styled'
 import { useEditorHeightMode } from './useEditorHeightMode'
-import { defaultNameFromDisplayContent } from 'browser-components/SavedScripts'
 import {
   FrameButton,
   StyledEditorButton,
@@ -81,8 +80,11 @@ import {
   FOCUS,
   SET_CONTENT
 } from 'shared/modules/editor/editorDuck'
+import { getScriptDisplayName } from 'shared/modules/favorites/favoriteName'
 import {
+  EDIT_FAVORITE,
   REMOVE_FAVORITE,
+  REMOVE_FAVORITES,
   updateFavoriteContent
 } from 'shared/modules/favorites/favoritesDuck'
 import { getHistory } from 'shared/modules/history/historyDuck'
@@ -164,16 +166,32 @@ export function MainEditor({
   )
 
   useEffect(() => bus && bus.take(EXPAND, toggleFullscreen), [bus])
+  useEffect(() => {
+    const clearFavorite = () => {
+      setCurrentlyEditing(null)
+      setUnsaved(false)
+      editorRef.current?.setValue('')
+    }
+    const unsubscribeSingle = bus?.take(REMOVE_FAVORITE, ({ id }) => {
+      if (id === currentlyEditing?.id) clearFavorite()
+    })
+    const unsubscribeBatch = bus?.take(REMOVE_FAVORITES, ({ ids }) => {
+      if (currentlyEditing && ids.includes(currentlyEditing.id)) clearFavorite()
+    })
+    return () => {
+      unsubscribeSingle?.()
+      unsubscribeBatch?.()
+    }
+  }, [bus, currentlyEditing])
+
   useEffect(
     () =>
-      bus &&
-      bus.take(REMOVE_FAVORITE, ({ id }) => {
-        if (id === currentlyEditing?.id) {
-          setCurrentlyEditing(null)
-          editorRef.current?.setValue('')
-        }
+      bus?.take(EDIT_FAVORITE, ({ id, name, content }) => {
+        if (!currentlyEditing || currentlyEditing.id !== id) return
+        setCurrentlyEditing({ ...currentlyEditing, name, content })
+        if (!unsaved) editorRef.current?.setValue(content)
       }),
-    [bus, currentlyEditing]
+    [bus, currentlyEditing, unsaved]
   )
 
   useEffect(
@@ -252,13 +270,6 @@ export function MainEditor({
     }
   }
 
-  function getName({ name, content }: SavedScript) {
-    if (name) {
-      return name
-    }
-    return defaultNameFromDisplayContent(content)
-  }
-
   const showUnsaved = !!(unsaved && currentlyEditing)
 
   return (
@@ -269,7 +280,7 @@ export function MainEditor({
             <FavoriteIcon width={12} />
           </CurrentEditIconContainer>
           {' Favorite: '}
-          {getName(currentlyEditing)}
+          {getScriptDisplayName(currentlyEditing)}
           {showUnsaved ? '*' : ''}
         </ScriptTitle>
       )}

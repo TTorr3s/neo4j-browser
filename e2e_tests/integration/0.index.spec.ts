@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-
 import { isAura, isEnterpriseEdition } from '../support/utils'
 
 /* global Cypress, cy, before */
@@ -150,6 +149,7 @@ describe('Neo4j Browser', () => {
 
       cy.get('[data-testid="frame-Favorite"]').click()
       cy.get('[data-testid="savedScriptListItem"]').first().contains('RETURN 1')
+      cy.get('[aria-label="Close favorites"]').click()
 
       cy.get('[data-testid="navigationSync"]').click()
       cy.get('[data-testid="clearLocalData"]').click()
@@ -161,7 +161,7 @@ describe('Neo4j Browser', () => {
       cy.get('[data-testid="navigationFavorites"]').click()
 
       cy.get('[data-testid="savedScriptListItem"]').should('have.length', 0)
-      cy.get('[data-testid="navigationFavorites"]').click()
+      cy.get('[aria-label="Close favorites"]').click()
 
       // once data is cleared the user is logged out and the connect form is displayed
       cy.get('input[data-testid="boltaddress"]')

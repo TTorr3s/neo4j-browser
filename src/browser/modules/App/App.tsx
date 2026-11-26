@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { connect } from 'react-redux'
 import { withBus } from 'react-suber'
 import { ThemeProvider } from 'styled-components'
@@ -25,6 +25,11 @@ import { ThemeProvider } from 'styled-components'
 import { setEditorTheme } from 'neo4j-arc/cypher-language-support'
 
 import asTitleString from '../DocTitle/titleStringBuilder'
+import FavoritesDialog from '../Favorites/FavoritesDialog'
+import {
+  FavoritesDialogRequest,
+  OPEN_FAVORITES_DIALOG
+} from '../Favorites/openFavorites'
 import FeatureToggleProvider from '../FeatureToggle/FeatureToggleProvider'
 import Main from '../Main/Main'
 import Sidebar from '../Sidebar/Sidebar'
@@ -106,6 +111,18 @@ export function App(props: any) {
   }, [monacoThemeId])
 
   useKeyboardShortcuts(props.bus)
+
+  const [favoritesRequest, setFavoritesRequest] =
+    useState<FavoritesDialogRequest | null>(null)
+  useEffect(
+    () =>
+      props.bus?.take(
+        OPEN_FAVORITES_DIALOG,
+        ({ favoriteId }: FavoritesDialogRequest) =>
+          setFavoritesRequest({ favoriteId })
+      ),
+    [props.bus]
+  )
 
   const eventMetricsCallback = useRef(
     (_: { category: string; label: string; data: Record<string, unknown> }) => _
@@ -221,7 +238,12 @@ export function App(props: any) {
       <PerformanceOverlay />
       <ThemeProvider theme={themeData}>
         <FeatureToggleProvider>
-          <FileDrop store={store}>
+          <FileDrop
+            store={store}
+            onOpenFavoritesArchive={(archive: File) =>
+              setFavoritesRequest({ archive })
+            }
+          >
             <StyledWrapper className={wrapperClassNames}>
               <UserInteraction />
               <StyledApp>
@@ -230,6 +252,8 @@ export function App(props: any) {
                     <Sidebar
                       selectedDrawerName={drawer}
                       onNavClick={handleNavClick}
+                      onOpenFavorites={() => setFavoritesRequest({})}
+                      favoritesOpen={favoritesRequest !== null}
                     />
                   </ErrorBoundary>
                   <StyledMainWrapper id={MAIN_WRAPPER_DOM_ID}>
@@ -253,6 +277,15 @@ export function App(props: any) {
                   </StyledMainWrapper>
                 </StyledBody>
               </StyledApp>
+              {favoritesRequest && (
+                <ErrorBoundary>
+                  <FavoritesDialog
+                    bus={bus}
+                    request={favoritesRequest}
+                    onClose={() => setFavoritesRequest(null)}
+                  />
+                </ErrorBoundary>
+              )}
             </StyledWrapper>
           </FileDrop>
         </FeatureToggleProvider>

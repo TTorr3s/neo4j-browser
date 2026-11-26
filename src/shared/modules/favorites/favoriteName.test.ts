@@ -1,6 +1,6 @@
-import { getScriptDisplayName } from './utils'
+import { getScriptDisplayName } from './favoriteName'
 
-describe('saved-scripts.utils', () => {
+describe('favorite names', () => {
   describe('getScriptDisplayName', () => {
     const scriptNoNameNoCommentSingleLine = {
       content: 'Foo bar'

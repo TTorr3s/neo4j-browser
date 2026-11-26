@@ -19,13 +19,15 @@
  */
 import JSZip from 'jszip'
 
-import { getScriptDisplayName } from 'browser/components/SavedScripts'
-import { saveAs } from 'services/exporting/fileSaver'
+import { type SaveResult, saveAs } from 'services/exporting/fileSaver'
+import {
+  CYPHER_FILE_EXTENSION,
+  CYPHER_MIME_TYPE,
+  FAVORITE_ZIP_COMMENT_PREFIX
+} from 'services/favoritesArchive/config'
+import { getScriptDisplayName } from 'shared/modules/favorites/favoriteName'
 import { Favorite } from 'shared/modules/favorites/favoritesDuck'
 import { Folder } from 'shared/modules/favorites/foldersDuck'
-
-export const CYPHER_FILE_EXTENSION = '.cypher'
-export type ExportFormat = 'CYPHERFILE' | 'ZIPFILE'
 
 function formatDateForFilename(): string {
   const now = new Date()
@@ -34,74 +36,84 @@ function formatDateForFilename(): string {
   const minutes = String(now.getMinutes()).padStart(2, '0')
   return `${date}_${hours}-${minutes}`
 }
-export const exporters: Record<
-  ExportFormat,
-  (favorites: Favorite[], folders: Folder[]) => Promise<void>
-> = {
-  ZIPFILE: exportFavoritesAsZip,
-  CYPHERFILE: exportFavoritesAsBigCypherFile
-}
 
-export async function exportFavoritesAsBigCypherFile(
-  favorites: Favorite[]
-): Promise<void> {
-  const fileContent = favorites
-    .map(favorite => favorite.content)
-    .join('\n\n')
-    .trim()
-
-  await saveAs(
-    new Blob([fileContent], { type: 'application/x-cypher-query' }),
-    `saved-scripts-${formatDateForFilename()}.cypher`
+export async function exportFavoriteAsCypher(
+  favorite: Favorite
+): Promise<SaveResult> {
+  return saveAs(
+    new Blob([favorite.content], { type: CYPHER_MIME_TYPE }),
+    safeQueryName(getScriptDisplayName(favorite)) + CYPHER_FILE_EXTENSION
   )
 }
 
-type WriteableFavorite = {
-  content: string
-  fullFilename: string
-}
 export async function exportFavoritesAsZip(
   favorites: Favorite[],
   folders: Folder[]
-): Promise<void> {
+): Promise<SaveResult> {
   const zip = new JSZip()
-  transformFavoriteAndFolders(favorites, folders).forEach(
-    ({ content, fullFilename }) => {
-      zip.file(fullFilename, content)
-    }
-  )
+  const paths = new Set<string>()
+  const folderPaths = new Map<string, string>()
+  for (const folder of folders) {
+    const path = uniquePath(paths, safeFolderName(folder.name), '')
+    folderPaths.set(folder.id, path)
+  }
+  for (const favorite of favorites) {
+    const folder = favorite.folder && folderPaths.get(favorite.folder)
+    const name = safeQueryName(getScriptDisplayName(favorite))
+    const path = uniquePath(
+      paths,
+      folder ? folder + '/' + name : name,
+      CYPHER_FILE_EXTENSION
+    )
+    const comment = FAVORITE_ZIP_COMMENT_PREFIX + getScriptDisplayName(favorite)
+    zip.file(path, favorite.content, {
+      // Leave room for the ZIP extra field JSZip adds for Unicode comments.
+      comment:
+        new TextEncoder().encode(comment).byteLength <= 16 * 1024
+          ? comment
+          : undefined
+    })
+  }
 
   const blob = await zip.generateAsync({
     type: 'blob',
     compression: 'DEFLATE',
     compressionOptions: { level: 6 }
   })
-  await saveAs(blob, `saved-scripts-${formatDateForFilename()}.zip`)
+  return saveAs(blob, `saved-scripts-${formatDateForFilename()}.zip`)
 }
 
-function toSafefilename(name: string): string {
+function safeFilename(name: string): string {
+  return (
+    name
+      // ZIP entries must also be valid filenames when downloaded or extracted.
+      // eslint-disable-next-line no-control-regex
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .trim()
+      .replace(/\.+$/, '')
+      .slice(0, 120)
+  )
+}
+
+function safeQueryName(name: string): string {
+  return safeFilename(name) || 'Untitled favorite'
+}
+
+function safeFolderName(name: string): string {
+  const safeName = safeFilename(name)
+  return safeName && safeName !== '__MACOSX' ? safeName : 'Folder'
+}
+
+function uniquePath(
+  paths: Set<string>,
+  stem: string,
+  extension: string
+): string {
+  let name = stem + extension
+  let suffix = 2
+  while (paths.has(name.toLowerCase())) {
+    name = stem + ' (' + suffix++ + ')' + extension
+  }
+  paths.add(name.toLowerCase())
   return name
-    .replace(/[^a-z0-9]/gi, '_')
-    .replace(/_+/g, '_')
-    .replace(/_$/, '')
-}
-
-function transformFavoriteAndFolders(
-  favorites: Favorite[],
-  folders: Folder[] = []
-): WriteableFavorite[] {
-  return favorites.map(fav => {
-    const { content, folder: folderId } = fav
-    const name = toSafefilename(getScriptDisplayName(fav))
-    const nameWithExtension = `${name}${CYPHER_FILE_EXTENSION}`
-
-    const folderName = folders.find(folder => folder.id === folderId)?.name
-
-    return {
-      content,
-      fullFilename: folderName
-        ? [toSafefilename(folderName), nameWithExtension].join('/')
-        : nameWithExtension
-    }
-  })
 }

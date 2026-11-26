@@ -26,12 +26,9 @@ import DocumentsDrawer from './Documents'
 import NotesDrawer from './Notes/Notes'
 import ThemesDrawer from './Themes'
 import UserSettingsDrawer from './UserSettings'
-import Favorites from './favorites'
 import TabNavigation, {
-  NavItem,
-  STANDARD_DRAWER_WIDTH
+  NavItem
 } from 'browser-components/TabNavigation/Navigation'
-import { DrawerHeader } from 'browser-components/drawer/drawer-styled'
 import {
   AboutIcon,
   DatabaseIcon,
@@ -49,14 +46,18 @@ import {
 } from 'shared/modules/connections/connectionsDuck'
 
 interface SidebarProps {
-  selectedDrawerName: string
-  onNavClick: () => void
+  selectedDrawerName: string | null
+  onNavClick: (name: string) => void
+  onOpenFavorites: () => void
+  favoritesOpen: boolean
   neo4jConnectionState: string
 }
 
 const Sidebar = ({
   selectedDrawerName,
   onNavClick,
+  onOpenFavorites,
+  favoritesOpen,
   neo4jConnectionState
 }: SidebarProps) => {
   const topNavItems: NavItem[] = [
@@ -80,14 +81,8 @@ const Sidebar = ({
       icon: function favIcon(isOpen: boolean): JSX.Element {
         return <FavoritesIcon isOpen={isOpen} title="Favorites" />
       },
-      content: function FavoritesDrawer(): JSX.Element {
-        return (
-          <div style={{ width: STANDARD_DRAWER_WIDTH }}>
-            <DrawerHeader> Favorites </DrawerHeader>
-            <Favorites />
-          </div>
-        )
-      }
+      onActivate: onOpenFavorites,
+      active: favoritesOpen
     },
     {
       name: 'Notes',

@@ -75,6 +75,29 @@ export function removeItem(key: string): boolean {
   }
 }
 
+type FavoriteStorage = Pick<GlobalState, 'documents' | 'folders'>
+
+export function persistFavoriteChanges(
+  previous: FavoriteStorage,
+  next: FavoriteStorage
+): boolean {
+  const foldersChanged = previous.folders !== next.folders
+  const storedFolders = foldersChanged ? getItem('folders') : undefined
+  if (foldersChanged && !setItem('folders', next.folders)) return false
+  if (
+    previous.documents === next.documents ||
+    setItem('documents', next.documents)
+  ) {
+    return true
+  }
+
+  if (foldersChanged) {
+    if (storedFolders === undefined) removeItem('folders')
+    else setItem('folders', storedFolders)
+  }
+  return false
+}
+
 export function getAll(): Partial<GlobalState> {
   const out: Partial<GlobalState> = {}
   keys.forEach(key => {

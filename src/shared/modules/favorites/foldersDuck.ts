@@ -17,7 +17,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+import { IMPORT_FAVORITES } from './importFavoritesAction'
 import { getBrowserName } from 'services/utils'
+import type { GlobalState } from 'shared/globalState'
 import { APP_START, USER_CLEAR } from 'shared/modules/app/appDuck'
 
 export const NAME = 'folders'
@@ -27,7 +29,7 @@ export const ADD_FOLDER = 'folders/ADD_FOLDER'
 export const REMOVE_FOLDER = 'folders/REMOVE_FOLDER'
 export const UPDATE_FOLDERS = 'folders/UPDATE_FOLDERS'
 
-export const getFolders = (state: any): Folder[] => state[NAME]
+export const getFolders = (state: GlobalState): Folder[] => state[NAME]
 
 export type Folder = {
   id: string
@@ -70,6 +72,8 @@ export default function reducer(
   action: any
 ): Folder[] {
   switch (action.type) {
+    case IMPORT_FAVORITES:
+      return action.folders.length ? mergeFolders(state, action.folders) : state
     case LOAD_FOLDERS:
     case UPDATE_FOLDERS:
       return mergeFolders(initialState, action.folders)

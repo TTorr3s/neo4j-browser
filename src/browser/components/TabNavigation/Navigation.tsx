@@ -17,13 +17,14 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+import { Resizable } from 're-resizable'
 import {
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
+  type JSX,
   TransitionEvent,
-  type JSX
+  useCallback,
+  useEffect,
+  useRef,
+  useState
 } from 'react'
 
 import {
@@ -37,7 +38,6 @@ import {
   NavigationButtonContainer,
   StyledNavigationButton
 } from 'browser-components/buttons'
-import { Resizable } from 're-resizable'
 
 export const LARGE_DRAWER_WIDTH = 500
 export const STANDARD_DRAWER_WIDTH = 350
@@ -52,12 +52,14 @@ type DrawerTransitionState =
   | typeof Open
   | typeof Opening
 
-export interface NavItem {
+export type NavItem = {
   name: string
   title: string
   icon: (isOpen: boolean) => JSX.Element
-  content: any
-}
+} & (
+  | { content: React.ComponentType; onActivate?: never; active?: never }
+  | { content?: never; onActivate: () => void; active: boolean }
+)
 
 interface NavigationProps {
   selectedDrawerName: string | null
@@ -134,16 +136,23 @@ const Navigation = ({
     currentSelectedDrawerName?: null | string
   ) =>
     list.map(item => {
-      const isOpen = item.name.toLowerCase() === currentSelectedDrawerName
+      const id = item.name.toLowerCase()
+      const isOpen = item.active ?? id === currentSelectedDrawerName
       return (
         <NavigationButtonContainer
           key={item.name}
           title={item.title}
-          data-testid={`navigation${item.name}`}
-          onClick={() => onNavClick(item.name.toLowerCase())}
           isOpen={isOpen}
         >
-          <StyledNavigationButton name={item.name}>
+          <StyledNavigationButton
+            type="button"
+            name={item.name}
+            aria-label={item.title}
+            aria-haspopup={item.onActivate ? 'dialog' : undefined}
+            aria-expanded={item.onActivate ? undefined : isOpen}
+            data-testid={`navigation${item.name}`}
+            onClick={item.onActivate ?? (() => onNavClick(id))}
+          >
             {item.icon(isOpen)}
           </StyledNavigationButton>
         </NavigationButtonContainer>
@@ -151,14 +160,10 @@ const Navigation = ({
     })
 
   const getContentToShow = (drawerName?: null | string) => {
-    if (drawerName) {
-      const filteredList = topNavItems
-        .concat(bottomNavItems)
-        .filter(item => item.name.toLowerCase() === drawerName)
-      const TabContent = filteredList[0].content
-      return <TabContent />
-    }
-    return null
+    const TabContent = topNavItems
+      .concat(bottomNavItems)
+      .find(item => item.name.toLowerCase() === drawerName)?.content
+    return TabContent ? <TabContent /> : null
   }
 
   const topNavItemsList = buildNavList(topNavItems, selectedDrawerName)

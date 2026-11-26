@@ -62,8 +62,9 @@ export const StyledNavigationButton = styled.button`
   background: transparent;
   border: 0;
   padding: 20px 16px;
-  &:focus {
-    outline: none;
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
   }
 `
 
